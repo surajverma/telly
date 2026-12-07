@@ -75,6 +75,36 @@ async function desktop(browser) {
   await p.waitForTimeout(600);
   check(!(await p.$(".player")), "Back again stops playback");
 
+  // Switching channels must not wait for a player that is slow to shut down
+  // (a DRM player waiting on a slow request): simulate one that never does.
+  await p.evaluate((x) => (location.hash = `#/play/${x}`), id);
+  await p.waitForTimeout(3000);
+  await p.evaluate(async () => {
+    const m = await import("/app/js/engine.js");
+    const orig = m.Engine.prototype.stop;
+    m.Engine.prototype.stop = function () {
+      this.shaka = { destroy: () => new Promise(() => {}) };
+      m.Engine.prototype.stop = orig;
+      return orig.call(this);
+    };
+  });
+  const before = Date.now();
+  await p.keyboard.press("ArrowDown");
+  const switched = await p
+    .waitForFunction(
+      () => {
+        const v = document.querySelector(".player-video");
+        return v.currentTime > 1 && !v.paused && document.querySelector(".player-spinner").hidden;
+      },
+      null,
+      { timeout: 12000 },
+    )
+    .then(() => true, () => false);
+  check(switched, `channel switch survives a stuck player shutdown (${Date.now() - before} ms)`);
+  await p.keyboard.press("Escape");
+  await p.waitForTimeout(600);
+  await p.keyboard.press("Escape");
+
   // Quality menu on a two-level stream (even id).
   const even = await p.evaluate(
     () => [...document.querySelectorAll(".card")].map((c) => c.dataset.id).find((x) => Number(x) % 2 === 0),

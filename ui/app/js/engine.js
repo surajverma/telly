@@ -9,6 +9,8 @@ import { loadScript } from "./util.js";
 
 const HLS_SRC = "/app/vendor/hls.min.js";
 const SHAKA_SRC = "/app/vendor/shaka-player.dash.js";
+// How long a channel switch waits for the DRM player to shut down.
+const SHAKA_DESTROY_TIMEOUT = 3000;
 
 async function widevineAvailable() {
   if (!window.isSecureContext || !navigator.requestMediaKeySystemAccess) return false;
@@ -99,6 +101,8 @@ export class Engine {
     this.token = 0;
     /** Called when the available levels/audio tracks or the active ones change. */
     this.onTracks = null;
+    /** Called with (fresh, old) if the engine had to swap the <video> element. */
+    this.onVideoReplaced = null;
   }
 
   /**
@@ -393,12 +397,27 @@ export class Engine {
     const { hls, shaka } = this;
     this.hls = null;
     this.shaka = null;
-    if (hls) hls.destroy();
+    if (hls) hls.destroy(); // synchronous; detaches the video at once
     if (shaka) {
+      // Silence the old stream right away: Shaka's shutdown waits for any
+      // request in flight (a slow manifest or licence call can take tens of
+      // seconds), and switching channels must not wait for that.
       try {
-        await shaka.destroy();
+        this.video.pause();
       } catch {
         /* ignore */
+      }
+      const finished = shaka.destroy().then(
+        () => true,
+        () => true,
+      );
+      const timeout = new Promise((resolve) => setTimeout(() => resolve(false), SHAKA_DESTROY_TIMEOUT));
+      if (!(await Promise.race([finished, timeout]))) {
+        // Still busy: give the next stream a fresh <video> so the old player,
+        // when it finally finishes, can't touch the new one.
+        console.warn("DRM player is slow to shut down; continuing on a fresh video element");
+        this.#replaceVideo();
+        return;
       }
     }
     this.video.removeAttribute("src");
@@ -407,5 +426,21 @@ export class Engine {
     } catch {
       /* ignore */
     }
+  }
+
+  #replaceVideo() {
+    const old = this.video;
+    const fresh = old.cloneNode(false);
+    fresh.muted = old.muted;
+    fresh.volume = old.volume;
+    if (old.parentNode) old.replaceWith(fresh);
+    try {
+      old.removeAttribute("src");
+      old.load();
+    } catch {
+      /* ignore */
+    }
+    this.video = fresh;
+    if (this.onVideoReplaced) this.onVideoReplaced(fresh, old);
   }
 }

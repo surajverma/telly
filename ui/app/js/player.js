@@ -24,8 +24,20 @@ const MAX_RECOVERIES = 3;
 const RECOVERY_WINDOW = 2 * 60_000;
 
 export function createPlayer(root, { onExit, onRequestFull, onStop }) {
-  const video = h("video", { class: "player-video", playsinline: true, autoplay: true });
+  let video = h("video", { class: "player-video", playsinline: true, autoplay: true });
   const engine = new Engine(video);
+
+  // Listeners on the <video> are recorded so they can follow it if the engine
+  // swaps in a fresh element (when a DRM player is too slow to shut down).
+  const videoListeners = [];
+  function onVideo(type, fn) {
+    videoListeners.push([type, fn]);
+    video.addEventListener(type, fn);
+  }
+  engine.onVideoReplaced = (fresh) => {
+    video = fresh;
+    for (const [type, fn] of videoListeners) fresh.addEventListener(type, fn);
+  };
 
   const btn = (cls, label, icon, onClick) =>
     h(
@@ -339,7 +351,7 @@ export function createPlayer(root, { onExit, onRequestFull, onStop }) {
     return true;
   }
 
-  video.addEventListener("loadedmetadata", () => {
+  onVideo("loadedmetadata", () => {
     if (resumeAt != null && catchup) {
       video.currentTime = resumeAt;
       resumeAt = null;
@@ -417,19 +429,19 @@ export function createPlayer(root, { onExit, onRequestFull, onStop }) {
     return true;
   }
 
-  video.addEventListener("playing", () => {
+  onVideo("playing", () => {
     spinner.hidden = true;
     unmute.hidden = !video.muted;
   });
-  video.addEventListener("waiting", () => msg.hidden && (spinner.hidden = false));
-  video.addEventListener("volumechange", () => {
+  onVideo("waiting", () => msg.hidden && (spinner.hidden = false));
+  onVideo("volumechange", () => {
     muteBtn.textContent = video.muted ? "🔇" : "🔊";
     $(".mini-mute", el).textContent = video.muted ? "🔇" : "🔊";
     unmute.hidden = !video.muted || video.paused;
   });
-  video.addEventListener("pause", () => (playBtn.textContent = "▶"));
-  video.addEventListener("play", () => (playBtn.textContent = "❚❚"));
-  video.addEventListener("timeupdate", () => catchup && el.classList.contains("osd-visible") && renderInfo());
+  onVideo("pause", () => (playBtn.textContent = "▶"));
+  onVideo("play", () => (playBtn.textContent = "❚❚"));
+  onVideo("timeupdate", () => catchup && el.classList.contains("osd-visible") && renderInfo());
 
   function toggleMute(force) {
     video.muted = force === undefined ? !video.muted : force;
@@ -756,7 +768,7 @@ export function createPlayer(root, { onExit, onRequestFull, onStop }) {
     if (el.classList.contains("osd-visible")) hideOSD();
     else showOSD();
   });
-  video.addEventListener("dblclick", () => mode === "full" && toggleFullscreen());
+  onVideo("dblclick", () => mode === "full" && toggleFullscreen());
   el.tabIndex = -1;
 
   // ------------------------------------------------------------ API
