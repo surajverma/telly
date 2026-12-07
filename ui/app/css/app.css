@@ -260,6 +260,17 @@ button {
   align-items: center;
   padding: 3.6rem 2.6rem 1.4rem 3.4rem;
   min-height: 0;
+  transition: grid-template-columns 0.35s var(--ease);
+}
+
+/* A channel playing inline gets a bigger panel. */
+body.watching .hero {
+  grid-template-columns: minmax(0, 1fr) minmax(22rem, 48%);
+}
+
+body.watching .preview-logo,
+body.watching .preview-video {
+  opacity: 0;
 }
 
 .hero-info {
@@ -592,9 +603,18 @@ button {
   box-shadow: var(--focus);
 }
 
-.card:focus .live {
+.card:focus .live,
+.card.is-playing .live {
   opacity: 1;
   transform: none;
+}
+
+.card.is-playing .tile {
+  box-shadow: 0 0 0 3px var(--live), 0 8px 22px rgba(0, 0, 0, 0.35);
+}
+
+.card.is-playing:focus .tile {
+  box-shadow: 0 0 0 3px #fff, 0 0 0 6px var(--live), 0 10px 40px rgba(0, 0, 0, 0.55);
 }
 
 .card:focus .card-name {
@@ -620,8 +640,28 @@ button {
 
 .guide-details {
   position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2rem;
+  align-items: start;
   padding: 3rem 2.6rem 0.8rem 3.4rem;
   min-height: 13rem;
+}
+
+.guide-info {
+  min-width: 0;
+}
+
+.guide-player-slot {
+  width: 0;
+  aspect-ratio: 16 / 9;
+  margin-top: 2.2rem;
+  border-radius: 16px;
+  transition: width 0.3s var(--ease);
+}
+
+body.watching .guide-player-slot {
+  width: min(26rem, 30vw);
 }
 
 .guide-details .hero-desc {
@@ -863,7 +903,7 @@ button {
   cursor: default;
 }
 
-.player:not(.osd-visible) {
+.player.full:not(.osd-visible) {
   cursor: none;
 }
 
@@ -1413,5 +1453,111 @@ button {
 
   .osd-top {
     padding: 1rem;
+  }
+}
+
+/* ------------------------------------------------------------ inline player */
+
+.player.inline {
+  inset: auto;
+  z-index: 20;
+  border-radius: 18px;
+  overflow: hidden;
+  cursor: pointer;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85), 0 20px 60px rgba(0, 0, 0, 0.5);
+}
+
+.player.inline .osd,
+.player.inline .numentry {
+  display: none;
+}
+
+.player .mini {
+  display: none;
+}
+
+.player.inline .mini {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 1.6rem 0.8rem 0.7rem;
+  background: linear-gradient(0deg, rgba(0, 0, 0, 0.75), transparent);
+  cursor: default;
+}
+
+.mini-live {
+  padding: 0.1rem 0.45rem;
+  border-radius: 6px;
+  background: var(--live);
+  font-size: 0.75rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.mini-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mini-btn {
+  width: 2.3rem;
+  height: 2.3rem;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(0, 0, 0, 0.45);
+  font-size: 0.95rem;
+  opacity: 0;
+  transition: opacity 0.2s, background 0.15s;
+}
+
+.player.inline:hover .mini-btn {
+  opacity: 1;
+}
+
+.mini-btn:hover {
+  background: #fff;
+  color: #16131f;
+}
+
+.player.inline .player-msg {
+  top: 50%;
+  width: 90%;
+  padding: 1rem 1.1rem;
+}
+
+.player.inline .player-msg p {
+  margin-bottom: 0.8rem;
+  font-size: 0.95rem;
+}
+
+.player.inline .btn {
+  padding: 0.45rem 0.9rem;
+  font-size: 0.9rem;
+}
+
+.player.inline .unmute {
+  top: 0.7rem;
+  padding: 0.45rem 0.9rem;
+  font-size: 0.85rem;
+}
+
+.player.inline .player-spinner {
+  width: 2.6rem;
+  height: 2.6rem;
+  margin: -1.3rem 0 0 -1.3rem;
+}
+
+@media (max-width: 900px) {
+  .guide-player-slot {
+    display: none;
   }
 }

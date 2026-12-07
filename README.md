@@ -127,6 +127,11 @@ The UI and JioTV Go **must share an origin**. JioTV Go sends no CORS headers on 
   - From 7 days back to tomorrow, filterable by category.
   - Enter on a live programme plays the channel.
   - Enter on a past programme plays catch-up when the channel has it.
+- **Inline playback.**
+  - Enter on a channel plays it in the enlarged top-right panel, with sound, while you keep browsing.
+  - Enter on another channel switches; Enter on the playing one (or the ⛶ button) goes full screen.
+  - Back from full screen returns to the grid with the channel still playing; Back again stops it.
+  - The TV guide has the same panel. Settings → "Play channels" switches to straight-to-full-screen.
 - **Player.**
   - Full-screen on-screen display.
   - Up/Down or Channel +/- zaps through the list you came from.
@@ -141,7 +146,7 @@ The UI and JioTV Go **must share an origin**. JioTV Go sends no CORS headers on 
   - Jio sign-in with OTP, and sign-out.
   - Stream quality (Auto/High/Medium/Low).
   - Hide subscription-only channels.
-  - Live preview on/off.
+  - Live preview on/off, and inline or full-screen playback.
   - Reload channels, and a link to the classic UI.
 - **Input.**
   - Spatial navigation for TV remotes and arrow keys.

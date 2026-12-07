@@ -25,13 +25,19 @@ export function createGuide(container, { onPlay, onCatchup, state = {} }) {
   let category = state.category ?? 0;
   let channels = [];
 
+  const playerSlotEl = h("div", { class: "guide-player-slot" });
   const details = h(
     "section",
     { class: "guide-details" },
-    h("div", { class: "eyebrow" }),
-    h("h1", { class: "guide-title" }),
-    h("div", { class: "hero-time" }),
-    h("p", { class: "hero-desc" }),
+    h(
+      "div",
+      { class: "guide-info" },
+      h("div", { class: "eyebrow" }),
+      h("h1", { class: "guide-title" }),
+      h("div", { class: "hero-time" }),
+      h("p", { class: "hero-desc" }),
+    ),
+    playerSlotEl,
     h("div", { class: "clock" }),
   );
   const days = h("div", { class: "chips", "data-nav-group": "guide-days", role: "toolbar", "aria-label": "Day" });
@@ -280,6 +286,8 @@ export function createGuide(container, { onPlay, onCatchup, state = {} }) {
       return el ? el._channel : null;
     },
     pause() {},
+    /** Where the inline player sits: beside the programme details. */
+    playerSlot: () => playerSlotEl,
     resume() {},
     destroy() {
       clearInterval(timer);

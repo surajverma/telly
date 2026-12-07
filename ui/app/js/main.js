@@ -26,7 +26,19 @@ let pendingPlay = null; // { ids, programme } handed from a view to the player
 let pushedPlay = false; // whether the player route was pushed by us (so Back = history.back)
 let ready = false;
 
-const player = createPlayer(document.getElementById("player-root"), { onExit: exitPlayer });
+const player = createPlayer(document.getElementById("player-root"), {
+  onExit: exitPlayer,
+  onRequestFull: () => player.channel && goFull(player.channel),
+  onStop: () => stopInline(),
+});
+
+// Inline playback needs the hero/guide slot, which the phone layout hides.
+const wideLayout = window.matchMedia("(min-width: 901px)");
+
+function inlineSlot() {
+  if (store.settings.playMode === "full" || !wideLayout.matches || !view?.playerSlot) return null;
+  return view.playerSlot();
+}
 
 // ---------------------------------------------------------------- routing
 
@@ -86,19 +98,27 @@ async function route() {
     return;
   }
 
-  const returningFromPlayer = player.isOpen;
+  const returningFromPlayer = player.isFull;
   const lastChannel = player.channel;
-  if (player.isOpen) await player.close();
   lastViewHash = location.hash || "#/browse/all";
   pushedPlay = false;
 
   const key = r.name === "guide" ? "guide" : `browse/${r.filter}`;
   if (key === viewKey && view) {
-    view.resume();
     if (returningFromPlayer) restoreFocusAfterPlayer(lastChannel);
-    return;
+  } else {
+    showView(r, { focus: true, focusId: returningFromPlayer ? lastChannel?.id : undefined });
   }
-  showView(r, { focus: true, focusId: returningFromPlayer ? lastChannel?.id : undefined });
+
+  // Leaving full screen (or changing view) while playing: keep the channel
+  // going in the new view's slot if there is one. Catch-up needs the full
+  // controls, so it stops instead.
+  if (player.isOpen) {
+    const slot = player.isCatchup ? null : inlineSlot();
+    if (slot) player.dock(slot);
+    else await player.close();
+  }
+  if (!player.isOpen) view.resume();
 }
 
 function showView(r, { focus, focusId } = {}) {
@@ -131,6 +151,18 @@ function restoreFocusAfterPlayer(channel) {
 }
 
 function play(channel, ids = [], programme = null) {
+  const slot = programme ? null : inlineSlot();
+  if (slot) {
+    // Second Enter on the channel already playing inline: go full screen.
+    if (player.isOpen && !player.isFull && player.channel?.id === channel.id) return goFull(channel);
+    view.pause();
+    player.open(channel, { ids, slot });
+    if (!sessionStorage.getItem("telly.inlineHint")) {
+      sessionStorage.setItem("telly.inlineHint", "1");
+      toast("Press Enter again for full screen · Back to stop", 3500);
+    }
+    return;
+  }
   pendingPlay = { ids, programme };
   pushedPlay = true;
   let hash = `#/play/${encodeURIComponent(channel.id)}`;
@@ -142,6 +174,18 @@ function play(channel, ids = [], programme = null) {
   location.hash = hash;
 }
 
+function goFull(channel) {
+  pendingPlay = { ids: [], programme: null };
+  pushedPlay = true;
+  location.hash = `#/play/${encodeURIComponent(channel.id)}`;
+}
+
+async function stopInline() {
+  if (!player.isOpen || player.isFull) return;
+  await player.close();
+  view?.resume();
+}
+
 function exitPlayer() {
   if (pushedPlay) history.back();
   else location.replace(lastViewHash);
@@ -150,7 +194,7 @@ function exitPlayer() {
 // ---------------------------------------------------------------- actions
 
 function toggleFocusedFavorite() {
-  const c = player.isOpen ? player.channel : view?.focusedChannel();
+  const c = player.isFull ? player.channel : view?.focusedChannel();
   if (!c) return;
   const added = store.toggleFavorite(c.id);
   toast(added ? `Added ${c.name} to Favorites` : `Removed ${c.name} from Favorites`);
@@ -172,7 +216,7 @@ store.on((what) => {
   if (!ready) return;
   if (["favorites", "recent", "settings", "channels"].includes(what)) {
     const focusedKey = document.activeElement?.closest?.(".nav-item")?.dataset.key;
-    renderNav(activeKeyFor(player.isOpen ? parseRoute(lastViewHash) : parseRoute()));
+    renderNav(activeKeyFor(player.isFull ? parseRoute(lastViewHash) : parseRoute()));
     if (focusedKey) {
       const again = $(`.nav-item[data-key="${focusedKey}"]`, sidebarEl);
       if (again) focusEl(again, { scroll: false });
@@ -208,8 +252,13 @@ function isBack(key, e) {
 
 function handleBack() {
   if (isModalOpen()) return closeModal();
-  if (player.isOpen) return exitPlayer();
+  if (player.isFull) return exitPlayer();
   const inSidebar = sidebarEl.contains(document.activeElement);
+  // Back while a channel plays inline stops it (from the sidebar too).
+  if (player.isOpen) {
+    stopInline();
+    return true;
+  }
   if (!inSidebar) {
     focusFirst(sidebarEl, $(".nav-item.active", sidebarEl));
     return true;
@@ -228,7 +277,7 @@ document.addEventListener("keydown", (e) => {
     return;
   }
 
-  if (!isModalOpen() && player.isOpen && !typing) {
+  if (!isModalOpen() && player.isFull && !typing) {
     const fake = { key, target: e.target };
     if (player.onKey(fake)) {
       e.preventDefault();
@@ -270,9 +319,14 @@ document.addEventListener("keydown", (e) => {
     case "Guide":
       location.hash = "#/guide";
       return;
+    case "m":
+    case "M":
+    case "AudioVolumeMute":
+      if (player.isOpen) player.toggleMute();
+      return;
   }
 
-  if (/^[0-9]$/.test(key) && !player.isOpen) {
+  if (/^[0-9]$/.test(key) && !player.isFull) {
     digits = (digits + key).slice(-4);
     toast(`Channel ${digits}…`, 1400);
     clearTimeout(digitTimer);

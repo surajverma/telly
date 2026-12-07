@@ -120,7 +120,7 @@ export function createBrowse(container, { filter = "all", onPlay, initialFocusId
     const el = h(
       "button",
       {
-        class: "card focusable",
+        class: `card focusable${store.playingId === c.id ? " is-playing" : ""}`,
         type: "button",
         dataset: { id: c.id },
         "aria-label": `${c.number} ${c.name}`,
@@ -281,7 +281,9 @@ export function createBrowse(container, { filter = "all", onPlay, initialFocusId
   const queuePreview = debounce((c) => startPreview(c), 1200);
 
   function startPreview(c) {
-    if (!store.settings.preview || document.hidden || document.body.classList.contains("playing")) return;
+    if (!store.settings.preview || document.hidden) return;
+    // Nothing to preview while a channel plays inline or full screen.
+    if (document.body.classList.contains("playing") || document.body.classList.contains("watching")) return;
     // DRM channels need a licence round-trip each time; keep previews cheap.
     if (c.drm) return stopPreview();
     if (previewEngine.channelId === c.id) return;
@@ -326,6 +328,10 @@ export function createBrowse(container, { filter = "all", onPlay, initialFocusId
   });
 
   const unsubscribe = store.on((what) => {
+    if (what === "playing") {
+      for (const el of grid.children) el.classList.toggle("is-playing", el.dataset.id === store.playingId);
+      return;
+    }
     if (
       what === "favorites" ||
       what === "settings" ||
@@ -364,6 +370,8 @@ export function createBrowse(container, { filter = "all", onPlay, initialFocusId
       return el ? store.byId.get(el.dataset.id) : heroChannel;
     },
     pause: stopPreview,
+    /** Where the inline player sits: the hero's preview panel. */
+    playerSlot: () => $(".hero-preview", hero),
     resume() {
       if (heroChannel) queuePreview(heroChannel);
     },

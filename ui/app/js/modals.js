@@ -84,6 +84,14 @@ export function openSettings({ onReload }) {
   });
   syncQ();
 
+  const playMode = h("button", { class: "toggle focusable", type: "button" });
+  const syncMode = () => (playMode.textContent = store.settings.playMode === "full" ? "Full screen" : "Inline");
+  playMode.addEventListener("click", () => {
+    store.setSetting("playMode", store.settings.playMode === "full" ? "inline" : "full");
+    syncMode();
+  });
+  syncMode();
+
   const account = h("div", { class: "set-account" });
   const renderAccount = () => {
     const state = store.loggedIn;
@@ -123,6 +131,7 @@ export function openSettings({ onReload }) {
     row("Stream quality", "Auto lets the player adapt. Fixed levels help on slow Wi-Fi.", quality),
     row("Hide subscription channels", "Channels JioTV only plays with a separate subscription.", toggle("hidePremium")),
     row("Live preview", "Play the focused channel, muted, in the top-right corner.", toggle("preview")),
+    row("Play channels", "Inline plays in the top-right panel first; Enter again for full screen.", playMode),
     row(
       "Reload channel list",
       "Fetch channels again from JioTV Go.",

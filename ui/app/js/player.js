@@ -1,7 +1,11 @@
-// Full-screen player with an on-screen display (OSD) in the TV app's style.
-// Live: Up/Down (or Channel +/-) zaps through the list it was opened from,
-// Left/Right moves between OSD buttons. Catch-up: Left/Right seek 30 s,
-// Enter plays/pauses.
+// The player. One instance, two modes:
+//   inline: docked over a view's slot (the browse hero / guide details) while
+//           the user keeps browsing; mouse controls only, keys stay with the view.
+//   full:   full window with an on-screen display (OSD) in the TV app's style.
+//           Live: Up/Down (or Channel +/-) zaps through the list it was opened
+//           from, Left/Right moves between OSD buttons. Catch-up: Left/Right
+//           seek 30 s, Enter plays/pauses.
+// Switching modes keeps the same <video> and stream, so nothing restarts.
 
 import { CATEGORIES, catchupSource, classicPlayerURL, fetchEPG, liveSource, nowNext, peekEPG } from "./api.js";
 import { Engine } from "./engine.js";
@@ -11,7 +15,7 @@ import { $, fill, fmtDuration, fmtTime, h, initials, tileColors, toast } from ".
 
 const OSD_TIMEOUT = 4500;
 
-export function createPlayer(root, { onExit }) {
+export function createPlayer(root, { onExit, onRequestFull, onStop }) {
   const video = h("video", { class: "player-video", playsinline: true, autoplay: true });
   const engine = new Engine(video);
 
@@ -61,6 +65,20 @@ export function createPlayer(root, { onExit }) {
       { class: "unmute focusable", type: "button", hidden: true, onclick: () => toggleMute(false) },
       "🔇 Sound is off — press M or click to unmute",
     ),
+    // Inline-mode overlay: what's playing, plus mouse controls.
+    h(
+      "div",
+      { class: "mini" },
+      h("span", { class: "mini-live" }, "LIVE"),
+      h("span", { class: "mini-title" }),
+      h("button", { class: "mini-btn mini-mute", type: "button", title: "Mute (M)", onclick: () => toggleMute() }, "🔊"),
+      h(
+        "button",
+        { class: "mini-btn", type: "button", title: "Full screen (Enter on the playing channel)", onclick: () => onRequestFull() },
+        "⛶",
+      ),
+      h("button", { class: "mini-btn", type: "button", title: "Stop (Back)", onclick: () => onStop() }, "✕"),
+    ),
   );
 
   const osd = $(".osd", el);
@@ -72,10 +90,13 @@ export function createPlayer(root, { onExit }) {
   let channel = null;
   let catchup = null; // programme when playing catch-up
   let context = [];
-  let open = false;
+  let mode = "closed"; // closed | inline | full
+  let slot = null; // element the inline player sits over
+  const slotObserver = new ResizeObserver(() => place());
 
   // ------------------------------------------------------------ OSD
   function showOSD(focus = false) {
+    if (mode !== "full") return;
     el.classList.add("osd-visible");
     clearTimeout(osdTimer);
     osdTimer = setTimeout(hideOSD, OSD_TIMEOUT);
@@ -96,6 +117,7 @@ export function createPlayer(root, { onExit }) {
     $(".eyebrow", el).textContent =
       `Channel ${c.number}${cat ? ` · ${cat}` : ""}${catchup ? " · Catch-up" : " · Live"}`;
     $(".osd-title", el).textContent = c.name;
+    $(".mini-title", el).textContent = `${c.number} · ${c.name}`;
     const img = $(".osd-logo img", el);
     const fallback = $(".osd-logo .tile-fallback", el);
     fallback.textContent = initials(c.name);
@@ -162,7 +184,7 @@ export function createPlayer(root, { onExit }) {
     spinner.hidden = true;
     showOSD();
     const first = msg.querySelector(".focusable");
-    if (first) focusEl(first, { scroll: false });
+    if (first && mode === "full") focusEl(first, { scroll: false });
   }
 
   function errorActions() {
@@ -174,7 +196,9 @@ export function createPlayer(root, { onExit }) {
         { class: "btn btn-ghost focusable", href: classicPlayerURL(c), target: "_blank", rel: "noopener" },
         "Open classic player",
       ),
-      h("button", { class: "btn btn-ghost focusable", type: "button", onclick: () => onExit() }, "Back"),
+      mode === "full"
+        ? h("button", { class: "btn btn-ghost focusable", type: "button", onclick: () => onExit() }, "Back")
+        : h("button", { class: "btn btn-ghost focusable", type: "button", onclick: () => onStop() }, "Stop"),
     ];
   }
 
@@ -205,6 +229,7 @@ export function createPlayer(root, { onExit }) {
   video.addEventListener("waiting", () => msg.hidden && (spinner.hidden = false));
   video.addEventListener("volumechange", () => {
     muteBtn.textContent = video.muted ? "🔇" : "🔊";
+    $(".mini-mute", el).textContent = video.muted ? "🔇" : "🔊";
     unmute.hidden = !video.muted || video.paused;
   });
   video.addEventListener("pause", () => (playBtn.textContent = "▶"));
@@ -254,10 +279,67 @@ export function createPlayer(root, { onExit }) {
     channel = c;
     catchup = null;
     store.addRecent(c.id);
-    history.replaceState(null, "", `#/play/${encodeURIComponent(c.id)}`);
+    setPlaying();
+    if (mode === "full") history.replaceState(null, "", `#/play/${encodeURIComponent(c.id)}`);
     start();
     showOSD();
   }
+
+  function setPlaying() {
+    store.playingId = mode === "closed" || !channel ? null : channel.id;
+    store.emit("playing");
+  }
+
+  // ------------------------------------------------------------ modes
+  function place() {
+    if (mode !== "inline" || !slot) return;
+    const r = slot.getBoundingClientRect();
+    el.style.left = `${r.left}px`;
+    el.style.top = `${r.top}px`;
+    el.style.width = `${r.width}px`;
+    el.style.height = `${r.height}px`;
+  }
+
+  function attach() {
+    if (!el.isConnected) root.append(el);
+  }
+
+  function toInline(target) {
+    if (mode === "full") {
+      popScope(el);
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    }
+    mode = "inline";
+    slot = target;
+    slotObserver.disconnect();
+    slotObserver.observe(slot);
+    el.classList.remove("full", "osd-visible");
+    el.classList.add("inline");
+    document.body.classList.remove("playing");
+    document.body.classList.add("watching");
+    attach();
+    place();
+  }
+
+  function toFull() {
+    slotObserver.disconnect();
+    slot = null;
+    el.style.left = el.style.top = el.style.width = el.style.height = "";
+    el.classList.remove("inline");
+    el.classList.add("full");
+    document.body.classList.remove("watching");
+    document.body.classList.add("playing");
+    if (mode !== "full") pushScope(el);
+    mode = "full";
+    attach();
+    el.focus({ preventScroll: true });
+    showOSD();
+    // An error shown inline keeps its buttons; make them reachable now.
+    const first = !msg.hidden && msg.querySelector(".focusable");
+    if (first) focusEl(first, { scroll: false });
+  }
+
+  window.addEventListener("resize", place);
 
   // ------------------------------------------------------------ keys
   let digits = "";
@@ -265,7 +347,7 @@ export function createPlayer(root, { onExit }) {
   const numentry = $(".numentry", el);
 
   function onKey(e) {
-    if (!open) return false;
+    if (mode !== "full") return false;
     const k = e.key;
     if (/^[0-9]$/.test(k) && !catchup) {
       digits = (digits + k).slice(-4);
@@ -348,32 +430,50 @@ export function createPlayer(root, { onExit }) {
   }
 
   el.addEventListener("mousemove", () => showOSD());
-  video.addEventListener("click", () => (el.classList.contains("osd-visible") ? hideOSD() : showOSD()));
-  video.addEventListener("dblclick", toggleFullscreen);
+  video.addEventListener("click", () => {
+    if (mode === "inline") return onRequestFull();
+    if (el.classList.contains("osd-visible")) hideOSD();
+    else showOSD();
+  });
+  video.addEventListener("dblclick", () => mode === "full" && toggleFullscreen());
   el.tabIndex = -1;
 
   // ------------------------------------------------------------ API
   return {
+    get mode() {
+      return mode;
+    },
     get isOpen() {
-      return open;
+      return mode !== "closed";
+    },
+    get isFull() {
+      return mode === "full";
     },
     get channel() {
       return channel;
     },
+    get isCatchup() {
+      return Boolean(catchup);
+    },
     onKey,
-    open(c, { ids = [], programme = null } = {}) {
+    toggleMute,
+    /**
+     * Play `c`. `slot` docks the player inline over that element; without it
+     * the player opens full. Re-opening the channel that is already playing
+     * only changes the mode.
+     */
+    open(c, { ids = [], programme = null, slot: target = null } = {}) {
+      const same = mode !== "closed" && channel && channel.id === c.id && !programme && !catchup;
+      if (ids.length) context = ids;
+      else if (!same) context = store.visible().map((x) => x.id);
+      if (!context.includes(c.id)) context = [c.id, ...context];
+      if (target) toInline(target);
+      else toFull();
+      if (same) return;
       channel = c;
       catchup = programme;
-      context = ids.length ? ids : store.visible().map((x) => x.id);
-      if (!context.includes(c.id)) context = [c.id, ...context];
-      if (!open) {
-        root.append(el);
-        pushScope(el);
-        document.body.classList.add("playing");
-        open = true;
-      }
       store.addRecent(c.id);
-      el.focus({ preventScroll: true });
+      setPlaying();
       start();
       showOSD();
       clearInterval(infoTimer);
@@ -385,17 +485,27 @@ export function createPlayer(root, { onExit }) {
         renderInfo();
       }, 15_000);
     },
+    /** Move a playing player into a slot (or full if no slot). */
+    dock(target) {
+      if (mode === "closed") return;
+      if (target) toInline(target);
+      else toFull();
+    },
     async close() {
-      if (!open) return;
-      open = false;
+      if (mode === "closed") return;
+      if (mode === "full") popScope(el);
+      mode = "closed";
+      slot = null;
+      slotObserver.disconnect();
       clearInterval(infoTimer);
       clearTimeout(osdTimer);
       clearTimeout(digitTimer);
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
       await engine.stop();
-      popScope(el);
       el.remove();
-      document.body.classList.remove("playing");
+      el.classList.remove("inline", "full", "osd-visible");
+      document.body.classList.remove("playing", "watching");
+      setPlaying();
     },
   };
 }

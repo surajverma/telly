@@ -7,6 +7,7 @@ const DEFAULT_SETTINGS = {
   quality: "auto", // auto | high | medium | low
   hidePremium: true, // hide channels that need a separate subscription
   preview: true, // live preview of the focused channel in the hero
+  playMode: "inline", // inline: play in the hero first | full: straight to full screen
   languages: [], // language ids to show; empty = all
 };
 
@@ -34,6 +35,7 @@ export const store = {
   recent: saved.recent,
   settings: saved.settings,
   loggedIn: null, // true | false | null (unknown)
+  playingId: null, // channel playing now (inline or full), for card highlights
 
   on(fn) {
     listeners.add(fn);
