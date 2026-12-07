@@ -1,7 +1,9 @@
 // Settings and sign-in dialogs.
 
 import { fetchLoginStatus, logout, sendOTP, verifyOTP } from "./api.js";
+import { isTouch } from "./layout.js";
 import { focusEl, focusFirst, popScope, pushScope } from "./nav.js";
+import { install, installMode } from "./pwa.js";
 import { store } from "./store.js";
 import { $, fill, h, toast } from "./util.js";
 
@@ -22,7 +24,9 @@ export function closeModal() {
   return true;
 }
 
-function openModal(title, body, { wide = false, initialFocus = null } = {}) {
+// On phones every dialog is a bottom sheet (CSS); `sheet` marks the ones
+// that are sheets on every screen, like a channel's schedule.
+function openModal(title, body, { wide = false, sheet = false, initialFocus = null } = {}) {
   closeModal();
   const restore = document.activeElement;
   const el = h(
@@ -30,7 +34,13 @@ function openModal(title, body, { wide = false, initialFocus = null } = {}) {
     { class: "modal-backdrop", onclick: (e) => e.target === e.currentTarget && closeModal() },
     h(
       "div",
-      { class: `modal${wide ? " wide" : ""}`, role: "dialog", "aria-modal": "true", "aria-label": title },
+      {
+        class: `modal${wide ? " wide" : ""}${sheet ? " sheet" : ""}`,
+        role: "dialog",
+        "aria-modal": "true",
+        "aria-label": title,
+      },
+      h("div", { class: "sheet-grip", "aria-hidden": "true" }),
       h(
         "div",
         { class: "modal-head" },
@@ -45,6 +55,11 @@ function openModal(title, body, { wide = false, initialFocus = null } = {}) {
   current = { el, restore };
   focusFirst($(".modal-body", el) || el, initialFocus);
   return el;
+}
+
+/** A bottom sheet (e.g. a channel's schedule). */
+export function openSheet(title, body) {
+  return openModal(title, body, { wide: true, sheet: true });
 }
 
 // ---------------------------------------------------------------- settings
@@ -126,12 +141,16 @@ export function openSettings({ onReload }) {
   };
   renderAccount();
 
-  body.append(
+  fill(
+    body,
     row("JioTV account", "Sign in with your Jio number and an OTP.", account),
     row("Stream quality", "Auto lets the player adapt. Fixed levels help on slow Wi-Fi.", quality),
     row("Hide subscription channels", "Channels JioTV only plays with a separate subscription.", toggle("hidePremium")),
-    row("Live preview", "Play the focused channel, muted, in the top-right corner.", toggle("preview")),
-    row("Play channels", "Inline plays in the top-right panel first; Enter again for full screen.", playMode),
+    installRow(row),
+    isTouch()
+      ? null
+      : row("Live preview", "Play the focused channel, muted, in the top panel.", toggle("preview")),
+    row("Play channels", "Inline plays in the top panel first; select it again for full screen.", playMode),
     row(
       "Reload channel list",
       "Fetch channels again from JioTV Go.",
@@ -149,13 +168,40 @@ export function openSettings({ onReload }) {
     h(
       "p",
       { class: "set-about" },
-      "Keys: arrows move · Enter selects · Back/Esc returns · S settings · V favourites · F favourite · R reload · / search · G guide · digits jump to a channel. ",
+      isTouch()
+        ? "Tap a channel to play it at the top; tap the player for full screen. In full screen, swipe up or down to change channel. "
+        : "Keys: arrows move · Enter selects · Back/Esc returns · S settings · V favourites · F favourite · R reload · / search · G guide · M mute · digits jump to a channel. ",
       "Streams, EPG and sign-in come from ",
       h("a", { href: "https://github.com/jiotv-go/jiotv_go", target: "_blank", rel: "noopener" }, "JioTV Go"),
       " (CC BY 4.0). This is an alternative interface on top of it.",
     ),
   );
   openModal("Settings", body, { wide: true, initialFocus: quality });
+}
+
+function installRow(row) {
+  const mode = installMode();
+  if (mode === "prompt") {
+    return row(
+      "Install app",
+      "Add Telly to your home screen or desktop. It opens in its own window, like a native app.",
+      h(
+        "button",
+        {
+          class: "btn focusable",
+          type: "button",
+          onclick: async (e) => {
+            if (await install()) e.currentTarget.closest(".set-row")?.remove();
+          },
+        },
+        "Install",
+      ),
+    );
+  }
+  if (mode === "ios") {
+    return row("Install app", "In Safari, tap Share, then “Add to Home Screen”.", h("span", { class: "set-hint" }, "Safari only"));
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------- login

@@ -32,6 +32,8 @@ const TYPES = {
   ".m3u8": "application/vnd.apple.mpegurl",
   ".ts": "video/mp2t",
   ".txt": "text/plain; charset=utf-8",
+  ".png": "image/png",
+  ".webp": "image/webp",
 };
 
 function sendFile(res, file) {
@@ -42,6 +44,7 @@ function sendFile(res, file) {
   res.writeHead(200, {
     "Content-Type": TYPES[extname(file)] || "application/octet-stream",
     "Cache-Control": "no-cache",
+    "Last-Modified": statSync(file).mtime.toUTCString(),
   });
   createReadStream(file).pipe(res);
 }
@@ -49,6 +52,7 @@ function sendFile(res, file) {
 function serveUI(req, res) {
   const path = new URL(req.url, "http://x").pathname;
   if (path === "/" || path === "/index.html") return (sendFile(res, join(UI, "index.html")), true);
+  if (path === "/sw.js") return (sendFile(res, join(UI, "sw.js")), true);
   if (path.startsWith("/app/")) {
     const file = normalize(join(UI, decodeURIComponent(path)));
     if (!file.startsWith(UI)) return (res.writeHead(403).end(), true);

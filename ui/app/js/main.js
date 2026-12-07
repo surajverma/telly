@@ -6,22 +6,28 @@
 //   #/play/<id>[?start=&end=&srno=&title=]   (catch-up when start/end given)
 
 import { fetchChannels, fetchLoginStatus } from "./api.js";
+import { compactQuery, isCompact, isTouch } from "./layout.js";
 import { focusEl, focusFirst, handleArrow } from "./nav.js";
 import { closeModal, isModalOpen, openLogin, openSettings } from "./modals.js";
 import { createPlayer } from "./player.js";
-import { renderSidebar } from "./sidebar.js";
+import { registerServiceWorker } from "./pwa.js";
+import { clearSearch, focusSearch, renderAppbar, renderSidebar, renderTabbar } from "./sidebar.js";
 import { store } from "./store.js";
 import { $, fill, h, toast } from "./util.js";
 import { createBrowse } from "./views/browse.js";
 import { createGuide } from "./views/guide.js";
+import { createGuideList } from "./views/guide-list.js";
 
 const sidebarEl = document.getElementById("sidebar");
+const tabbarEl = document.getElementById("tabbar");
+const appbarEl = document.getElementById("appbar");
 const viewEl = document.getElementById("view");
 
 let view = null; // current browse/guide controller
 let viewKey = ""; // "browse/all", "guide" …
 let guideState = {};
 let lastViewHash = "#/browse/all";
+let homeHash = "#/browse/all"; // last library/category page, for the Home tab
 let pendingPlay = null; // { ids, programme } handed from a view to the player
 let pushedPlay = false; // whether the player route was pushed by us (so Back = history.back)
 let ready = false;
@@ -32,11 +38,10 @@ const player = createPlayer(document.getElementById("player-root"), {
   onStop: () => stopInline(),
 });
 
-// Inline playback needs the hero/guide slot, which the phone layout hides.
-const wideLayout = window.matchMedia("(min-width: 901px)");
-
+// Inline playback docks the player over the view's slot: the hero panel on
+// wide screens, a player pinned above the list on phones.
 function inlineSlot() {
-  if (store.settings.playMode === "full" || !wideLayout.matches || !view?.playerSlot) return null;
+  if (store.settings.playMode === "full" || !view?.playerSlot) return null;
   return view.playerSlot();
 }
 
@@ -63,6 +68,9 @@ function sidebarActions() {
 
 function renderNav(activeKey) {
   renderSidebar(sidebarEl, activeKey, sidebarActions());
+  const tab = activeKey === "guide" || activeKey === "search" || activeKey === "fav" ? activeKey : "home";
+  renderTabbar(tabbarEl, tab, { homeHref: homeHash, onSettings: () => openSettings({ onReload: reload }) });
+  renderAppbar(appbarEl);
 }
 
 function activeKeyFor(route) {
@@ -100,8 +108,11 @@ async function route() {
 
   const returningFromPlayer = player.isFull;
   const lastChannel = player.channel;
+  rotatedToFull = false;
   lastViewHash = location.hash || "#/browse/all";
   pushedPlay = false;
+  if (r.name === "browse" && r.filter !== "search" && r.filter !== "fav") homeHash = lastViewHash;
+  if (!(r.name === "browse" && r.filter === "search")) clearSearch();
 
   const key = r.name === "guide" ? "guide" : `browse/${r.filter}`;
   if (key === viewKey && view) {
@@ -129,7 +140,7 @@ function showView(r, { focus, focusId } = {}) {
   viewKey = r.name === "guide" ? "guide" : `browse/${r.filter}`;
   renderNav(activeKeyFor(r));
   if (r.name === "guide") {
-    view = createGuide(viewEl, {
+    view = (isCompact() ? createGuideList : createGuide)(viewEl, {
       state: guideState,
       onPlay: (c) =>
         play(
@@ -159,7 +170,12 @@ function play(channel, ids = [], programme = null) {
     player.open(channel, { ids, slot });
     if (!sessionStorage.getItem("telly.inlineHint")) {
       sessionStorage.setItem("telly.inlineHint", "1");
-      toast("Press Enter again for full screen · Back to stop", 3500);
+      toast(
+        isTouch()
+          ? "Tap the player for full screen · ✕ to stop"
+          : "Press Enter again for full screen · Back to stop",
+        3500,
+      );
     }
     return;
   }
@@ -173,6 +189,34 @@ function play(channel, ids = [], programme = null) {
   }
   location.hash = hash;
 }
+
+// Phones: turning to landscape while a channel plays inline goes full
+// screen, and turning back returns to the list, like native video apps.
+let rotatedToFull = false;
+const landscapeQuery = window.matchMedia("(orientation: landscape)");
+landscapeQuery.addEventListener("change", () => {
+  if (!isTouch()) return;
+  if (landscapeQuery.matches && player.isOpen && !player.isFull && !player.isCatchup) {
+    rotatedToFull = true;
+    goFull(player.channel);
+  } else if (!landscapeQuery.matches && player.isFull && rotatedToFull) {
+    rotatedToFull = false;
+    exitPlayer();
+  }
+});
+
+// Switching between the phone and wide layouts rebuilds the current view.
+compactQuery.addEventListener("change", () => {
+  if (!ready || player.isFull) return;
+  const r = parseRoute();
+  if (r.name === "play") return;
+  viewKey = "";
+  showView(r, { focus: false });
+  if (player.isOpen) {
+    const slot = inlineSlot();
+    if (slot) player.dock(slot);
+  }
+});
 
 function goFull(channel) {
   pendingPlay = { ids: [], programme: null };
@@ -312,7 +356,8 @@ document.addEventListener("keydown", (e) => {
       return;
     case "/":
       e.preventDefault();
-      location.hash = "#/browse/search";
+      if (isCompact()) location.hash = "#/browse/search";
+      else focusSearch();
       return;
     case "g":
     case "G":
@@ -359,7 +404,8 @@ function splash(text, retry) {
 }
 
 async function boot() {
-  renderSidebar(sidebarEl, "", sidebarActions());
+  registerServiceWorker();
+  renderNav("");
   splash("Loading channels…");
   try {
     store.setChannels(await fetchChannels());

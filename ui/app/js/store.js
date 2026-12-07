@@ -36,6 +36,13 @@ export const store = {
   settings: saved.settings,
   loggedIn: null, // true | false | null (unknown)
   playingId: null, // channel playing now (inline or full), for card highlights
+  query: "", // search text (one search box for the whole app)
+
+  setQuery(q) {
+    if (q === this.query) return;
+    this.query = q;
+    this.emit("query");
+  },
 
   on(fn) {
     listeners.add(fn);

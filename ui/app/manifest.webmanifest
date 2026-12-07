@@ -1,9 +1,41 @@
 {
+  "id": "/",
   "name": "Telly",
   "short_name": "Telly",
+  "description": "A TV-style web front end for JioTV Go",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#14121c",
-  "theme_color": "#14121c",
-  "icons": [{ "src": "/app/img/logo.svg", "sizes": "any", "type": "image/svg+xml" }]
+  "orientation": "any",
+  "background_color": "#14121b",
+  "theme_color": "#14121b",
+  "categories": ["entertainment"],
+  "icons": [
+    { "src": "/app/img/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/app/img/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/app/img/maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "/app/img/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "/app/img/logo.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "shortcuts": [
+    { "name": "TV Guide", "url": "/#/guide", "icons": [{ "src": "/app/img/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Favorites", "url": "/#/browse/fav", "icons": [{ "src": "/app/img/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Search", "url": "/#/browse/search", "icons": [{ "src": "/app/img/icon-192.png", "sizes": "192x192" }] }
+  ],
+  "screenshots": [
+    {
+      "src": "/app/img/screen-wide.webp",
+      "sizes": "1600x900",
+      "type": "image/webp",
+      "form_factor": "wide",
+      "label": "Channel grid with live preview"
+    },
+    {
+      "src": "/app/img/screen-narrow.webp",
+      "sizes": "780x1688",
+      "type": "image/webp",
+      "form_factor": "narrow",
+      "label": "Channels on a phone"
+    }
+  ]
 }

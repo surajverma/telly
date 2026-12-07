@@ -23,8 +23,8 @@
 }
 
 :{$PORT:8080} {
-	# The Telly UI: the page itself and its assets under /app/.
-	@ui path / /index.html /app/*
+	# The Telly UI: the page, its service worker and its assets under /app/.
+	@ui path / /index.html /sw.js /app/*
 	handle @ui {
 		root * /srv/telly
 		encode zstd gzip

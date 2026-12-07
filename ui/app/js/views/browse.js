@@ -3,9 +3,10 @@
 
 import { CATEGORIES, LANGUAGES, fetchEPG, nowNext, peekEPG, liveSource } from "../api.js";
 import { Engine } from "../engine.js";
+import { isCompact, isTouch } from "../layout.js";
 import { focusEl, focusFirst, rememberIn } from "../nav.js";
 import { store } from "../store.js";
-import { filterLabel } from "../sidebar.js";
+import { categoryKeys, filterCounts, filterLabel, focusSearch, searchBox } from "../sidebar.js";
 import { $, $$, debounce, fill, fmtDuration, fmtTime, h, initials, tileColors } from "../util.js";
 
 /** Channels for a sidebar filter, before the language filter. */
@@ -27,11 +28,10 @@ function baseList(filter, query) {
 const EMPTY = {
   fav: "No favourites yet. Focus a channel and press F (yellow) to add it.",
   recent: "Nothing watched yet. Channels you play show up here.",
-  search: "Type a channel name or number.",
+  search: "Type a channel name or number in the search box.",
 };
 
 export function createBrowse(container, { filter = "all", onPlay, initialFocusId } = {}) {
-  let query = "";
   let list = [];
   let heroChannel = null;
   const previewEngine = { engine: null, channelId: null };
@@ -60,22 +60,24 @@ export function createBrowse(container, { filter = "all", onPlay, initialFocusId
     h("div", { class: "clock" }),
   );
 
-  const searchInput = h("input", {
-    class: "search-input focusable",
-    type: "search",
-    placeholder: "Search channels…",
-    autocomplete: "off",
-    spellcheck: "false",
-    "aria-label": "Search channels",
-  });
   const title = h("h2", { class: "rail-title" });
+  // Phone layout: library and categories as a chip row (no sidebar there).
+  const filters = h("nav", {
+    class: "chips filter-chips",
+    "data-nav-group": "filters",
+    "aria-label": "Categories",
+    hidden: filter === "fav" || filter === "search",
+  });
   const chips = h("div", { class: "chips", "data-nav-group": "chips", role: "toolbar", "aria-label": "Languages" });
   const grid = h("div", { class: "grid", "data-nav-group": "grid", "data-nav-remember": "" });
   const empty = h("p", { class: "empty", hidden: true });
   const rail = h(
     "section",
     { class: "rail" },
-    h("div", { class: "rail-head" }, title, filter === "search" ? searchInput : null),
+    // The app's one search box sits here on phones (the sidebar holds it otherwise).
+    filter === "search" && isCompact() ? h("div", { class: "rail-search" }, searchBox()) : null,
+    h("div", { class: "rail-head" }, title),
+    filters,
     chips,
     grid,
     empty,
@@ -192,14 +194,39 @@ export function createBrowse(container, { filter = "all", onPlay, initialFocusId
     if (again) focusEl(again, { scroll: false });
   }
 
+  function renderFilters() {
+    if (filters.hidden) return;
+    const counts = filterCounts();
+    const link = (key, label) =>
+      h(
+        "a",
+        { class: `chip focusable${key === filter ? " active" : ""}`, href: `#/browse/${key}` },
+        label,
+        counts[key] !== undefined ? h("span", { class: "chip-count" }, counts[key]) : null,
+      );
+    fill(
+      filters,
+      link("all", "All"),
+      counts.recent ? link("recent", "Recent") : null,
+      link("hd", "HD"),
+      categoryKeys(counts).map((key) => link(key, filterLabel(key))),
+    );
+    // Keep the active chip in view after navigating.
+    const active = $(".chip.active", filters);
+    if (active) filters.scrollLeft = Math.max(0, active.offsetLeft - 16);
+  }
+
   function render() {
+    const query = store.query;
     const base = baseList(filter, query);
     const langs = store.settings.languages;
     // Library lists (favourites, recent) ignore the language filter.
     const applyLang = !["fav", "recent"].includes(filter);
     list = applyLang && langs.length ? base.filter((c) => langs.includes(c.language)) : base;
 
-    fill(title, filterLabel(filter), " ", h("span", { class: "rail-count" }, list.length));
+    const label = filter === "search" && query.trim() ? `Results for “${query.trim()}”` : filterLabel(filter);
+    fill(title, label, " ", h("span", { class: "rail-count" }, list.length));
+    renderFilters();
     if (applyLang && filter !== "search") renderChips(base);
     else chips.hidden = true;
 
@@ -214,7 +241,8 @@ export function createBrowse(container, { filter = "all", onPlay, initialFocusId
 
     empty.hidden = list.length > 0;
     empty.textContent = list.length ? "" : EMPTY[filter] || "No channels match these filters.";
-    if (!heroChannel && list.length) renderHero(list[0], false);
+    if (isCompact() && store.byId.get(store.playingId)) renderHero(store.byId.get(store.playingId), false);
+    else if (!heroChannel && list.length) renderHero(list[0], false);
     if (!list.length && !heroChannel) renderHeroEmpty();
   }
 
@@ -281,7 +309,8 @@ export function createBrowse(container, { filter = "all", onPlay, initialFocusId
   const queuePreview = debounce((c) => startPreview(c), 1200);
 
   function startPreview(c) {
-    if (!store.settings.preview || document.hidden) return;
+    // Phones have no "resting on a tile": a tap plays the channel instead.
+    if (!store.settings.preview || document.hidden || isCompact()) return;
     // Nothing to preview while a channel plays inline or full screen.
     if (document.body.classList.contains("playing") || document.body.classList.contains("watching")) return;
     // DRM channels need a licence round-trip each time; keep previews cheap.
@@ -309,27 +338,22 @@ export function createBrowse(container, { filter = "all", onPlay, initialFocusId
     const el = e.target.closest(".card");
     if (!el) return;
     const c = store.byId.get(el.dataset.id);
+    if (isCompact() && store.playingId) return; // phones: keep showing what's playing
     if (c && c !== heroChannel) renderHero(c);
   });
 
-  searchInput.addEventListener(
-    "input",
-    debounce(() => {
-      query = searchInput.value;
-      render();
-    }, 120),
-  );
-  searchInput.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      const first = $(".card", grid);
-      if (first) focusEl(first);
-    }
-  });
+  const renderSearch = debounce(() => render(), 120);
 
   const unsubscribe = store.on((what) => {
+    if (what === "query") {
+      if (filter === "search") renderSearch();
+      return;
+    }
     if (what === "playing") {
       for (const el of grid.children) el.classList.toggle("is-playing", el.dataset.id === store.playingId);
+      // On phones the info under the pinned player describes what's playing.
+      const playing = store.byId.get(store.playingId);
+      if (isCompact() && playing) renderHero(playing, false);
       return;
     }
     if (
@@ -351,7 +375,9 @@ export function createBrowse(container, { filter = "all", onPlay, initialFocusId
 
   return {
     focusDefault() {
-      if (filter === "search") return focusEl(searchInput);
+      if (filter === "search") return focusSearch();
+      // Touch screens have no focus cursor; don't highlight a tile on load.
+      if (isTouch()) return;
       const preferred = initialFocusId && $(`.card[data-id="${CSS.escape(initialFocusId)}"]`, grid);
       if (preferred) {
         focusEl(preferred);
@@ -377,6 +403,7 @@ export function createBrowse(container, { filter = "all", onPlay, initialFocusId
     },
     destroy() {
       stopPreview();
+      renderSearch.cancel();
       clearInterval(clockTimer);
       clearInterval(nowTimer);
       io.disconnect();

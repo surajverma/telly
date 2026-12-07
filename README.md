@@ -86,7 +86,7 @@ If you already run Caddy, you can serve the UI from it directly. Copy the `ui/` 
 
 ```caddy
 tv.example.com {
-	@ui path / /index.html /app/*
+	@ui path / /index.html /sw.js /app/*
 	handle @ui {
 		root * /srv/telly          # the ui/ folder
 		header Cache-Control "no-cache"
@@ -105,7 +105,7 @@ tv.example.com {
 ```
 
 For nginx or Nginx Proxy Manager the same four rules apply:
-1. Serve `index.html` at `/` and `ui/app/` at `/app/`.
+1. Serve `index.html` at `/`, `sw.js` at `/sw.js` and `ui/app/` at `/app/`.
 2. Proxy `/classic` to JioTV Go's `/`.
 3. Proxy everything else to JioTV Go, keeping the `Host` header.
 4. Turn proxy buffering off.
@@ -148,6 +148,15 @@ The UI and JioTV Go **must share an origin**. JioTV Go sends no CORS headers on 
   - Hide subscription-only channels.
   - Live preview on/off, and inline or full-screen playback.
   - Reload channels, and a link to the classic UI.
+- **Phones and tablets.**
+  - Bottom tab bar (Home, Guide, Search, Favorites, Settings), category chips, and a player pinned at the top while you scroll.
+  - Tap a channel to play it; tap the player (or turn the phone sideways) for full screen; swipe up or down to change channel.
+  - A "What's on now" guide; tap a channel for its schedule, with catch-up.
+- **Installable app (PWA).**
+  - "Install" in Settings (Chrome, Edge, Android), or Share → Add to Home Screen on iPhone. It opens in its own window with its own icon.
+  - Lock-screen and media-key controls, picture-in-picture.
+  - The service worker caches only Telly's own files and channel logos (capped), never streams, EPG or API calls, so it adds no load to JioTV Go. After an update you get a "new version — Reload" prompt.
+  - iPhone/iPad can't play DRM channels (iOS has no Widevine); other channels work.
 - **Input.**
   - Spatial navigation for TV remotes and arrow keys.
   - Colour keys: red Settings, green Favorites, yellow toggle favourite, blue Reload.
@@ -220,13 +229,17 @@ If a JioTV Go release changes one of these routes, `ui/app/js/api.js` is the onl
 
 ```
 ui/index.html            page shell
+ui/sw.js                 service worker (app files + logos only)
 ui/app/js/main.js        routing, global keys, startup
+ui/app/js/layout.js      phone/wide layout and device detection
+ui/app/js/pwa.js         install prompt, update prompt
 ui/app/js/api.js         JioTV Go client (the only file that knows its routes)
 ui/app/js/store.js       channels, favourites, recent, settings (localStorage)
 ui/app/js/nav.js         spatial navigation for remotes
 ui/app/js/engine.js      hls.js / Shaka playback
-ui/app/js/player.js      full-screen player and OSD
-ui/app/js/views/         browse grid, TV guide
+ui/app/js/player.js      inline + full-screen player, OSD, touch gestures
+ui/app/js/sidebar.js     sidebar, phone tab bar, the search box
+ui/app/js/views/         browse grid, TV guide (timeline; list on phones)
 ui/app/js/modals.js      settings, OTP sign-in
 ui/app/css/app.css       styles
 ui/app/vendor/           hls.js 1.7.4, Shaka Player 5.3.7 (Apache-2.0)

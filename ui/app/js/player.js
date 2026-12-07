@@ -9,9 +9,10 @@
 
 import { CATEGORIES, catchupSource, classicPlayerURL, fetchEPG, liveSource, nowNext, peekEPG } from "./api.js";
 import { Engine } from "./engine.js";
+import { isTouch } from "./layout.js";
 import { focusEl, popScope, pushScope } from "./nav.js";
 import { store } from "./store.js";
-import { $, fill, fmtDuration, fmtTime, h, initials, tileColors, toast } from "./util.js";
+import { $, fill, fmtDuration, fmtTime, h, icon, initials, tileColors, toast } from "./util.js";
 
 const OSD_TIMEOUT = 4500;
 
@@ -31,6 +32,10 @@ export function createPlayer(root, { onExit, onRequestFull, onStop }) {
   const muteBtn = btn("osd-mute", "Mute (M)", "🔊", () => toggleMute());
   const playBtn = btn("osd-play", "Play/Pause", "❚❚", () => togglePause());
   const fsBtn = btn("osd-fs", "Full screen", "⛶", () => toggleFullscreen());
+  const prevBtn = btn("osd-prev", "Previous channel (Up)", icon("up"), () => zap(-1));
+  const nextBtn = btn("osd-next-ch", "Next channel (Down)", icon("down"), () => zap(1));
+  const pipBtn = btn("osd-pip", "Picture in picture", icon("pip"), () => togglePip());
+  pipBtn.hidden = !document.pictureInPictureEnabled;
 
   const el = h(
     "div",
@@ -54,7 +59,7 @@ export function createPlayer(root, { onExit, onRequestFull, onStop }) {
           h("div", { class: "osd-time" }),
           h("div", { class: "osd-next" }),
         ),
-        h("div", { class: "osd-actions" }, playBtn, favBtn, muteBtn, fsBtn),
+        h("div", { class: "osd-actions" }, prevBtn, nextBtn, playBtn, favBtn, muteBtn, pipBtn, fsBtn),
       ),
     ),
     h("div", { class: "player-msg", hidden: true }),
@@ -63,7 +68,7 @@ export function createPlayer(root, { onExit, onRequestFull, onStop }) {
     h(
       "button",
       { class: "unmute focusable", type: "button", hidden: true, onclick: () => toggleMute(false) },
-      "🔇 Sound is off — press M or click to unmute",
+      isTouch() ? "🔇 Sound is off — tap to unmute" : "🔇 Sound is off — press M or click to unmute",
     ),
     // Inline-mode overlay: what's playing, plus mouse controls.
     h(
@@ -135,6 +140,8 @@ export function createPlayer(root, { onExit, onRequestFull, onStop }) {
     favBtn.textContent = store.isFavorite(c.id) ? "★" : "☆";
     favBtn.classList.toggle("on", store.isFavorite(c.id));
     playBtn.hidden = !catchup;
+    prevBtn.hidden = nextBtn.hidden = Boolean(catchup) || context.length < 2;
+    updateMediaSession();
     $(".clock", el).textContent = fmtTime(Date.now());
 
     const show = $(".osd-show", el);
@@ -290,6 +297,116 @@ export function createPlayer(root, { onExit, onRequestFull, onStop }) {
     store.emit("playing");
   }
 
+  // ------------------------------------------------------------ system integration
+
+  // Lock screen / notification controls (Android, desktop media keys).
+  function updateMediaSession() {
+    if (!("mediaSession" in navigator) || !channel) return;
+    const c = channel;
+    const { now } = catchup ? { now: catchup } : nowNext(peekEPG(c.id));
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: now ? now.title : c.name,
+        artist: catchup ? `${c.name} · Catch-up` : `${c.name} · Live`,
+        album: "Telly",
+        artwork: c.logo ? [{ src: new URL(c.logo, location.href).href, sizes: "256x256" }] : [],
+      });
+    } catch {
+      /* MediaMetadata unsupported */
+    }
+  }
+
+  function setupMediaSession() {
+    if (!("mediaSession" in navigator)) return;
+    const ms = navigator.mediaSession;
+    const on = (action, fn) => {
+      try {
+        ms.setActionHandler(action, fn);
+      } catch {
+        /* action unsupported */
+      }
+    };
+    on("play", () => video.play().catch(() => {}));
+    on("pause", () => video.pause());
+    on("previoustrack", () => zap(-1));
+    on("nexttrack", () => zap(1));
+    on("seekbackward", () => seek(-30));
+    on("seekforward", () => seek(30));
+  }
+
+  function clearMediaSession() {
+    if (!("mediaSession" in navigator)) return;
+    navigator.mediaSession.metadata = null;
+    for (const a of ["play", "pause", "previoustrack", "nexttrack", "seekbackward", "seekforward"]) {
+      try {
+        navigator.mediaSession.setActionHandler(a, null);
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  function togglePip() {
+    if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
+    else video.requestPictureInPicture?.().catch(() => toast("Picture in picture isn't available here"));
+  }
+
+  // Phones: full screen means the real thing, in landscape.
+  function enterDeviceFullscreen() {
+    if (!isTouch() || document.fullscreenElement || !el.requestFullscreen) return;
+    el.requestFullscreen({ navigationUI: "hide" })
+      .then(() => screen.orientation?.lock?.("landscape"))
+      .catch(() => {});
+  }
+
+  function leaveDeviceFullscreen() {
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    try {
+      screen.orientation?.unlock?.();
+    } catch {
+      /* ignore */
+    }
+  }
+
+  // Leaving the device's full screen with the system Back gesture leaves the
+  // player too, so one Back is enough.
+  document.addEventListener("fullscreenchange", () => {
+    if (!document.fullscreenElement && mode === "full" && isTouch()) onExit();
+  });
+
+  // ------------------------------------------------------------ touch gestures
+  let touchStart = null;
+  let swiped = false;
+  // On the whole player, not just the <video>: the control bars sit on top.
+  const onControls = (target) => target.closest?.("button, a, .osd-top, .osd-bottom, .player-msg, .mini");
+  el.addEventListener(
+    "touchstart",
+    (e) => {
+      const t = e.touches[0];
+      touchStart = e.target.closest?.("button, a, .player-msg") ? null : { x: t.clientX, y: t.clientY, at: Date.now() };
+      swiped = false;
+    },
+    { passive: true },
+  );
+  el.addEventListener(
+    "touchend",
+    (e) => {
+      if (!touchStart || mode !== "full") return;
+      const t = e.changedTouches[0];
+      const dx = t.clientX - touchStart.x;
+      const dy = t.clientY - touchStart.y;
+      touchStart = null;
+      if (catchup && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+        swiped = true;
+        seek(dx < 0 ? -30 : 30);
+      } else if (!catchup && Math.abs(dy) > 70 && Math.abs(dy) > Math.abs(dx) * 1.5) {
+        swiped = true;
+        zap(dy < 0 ? 1 : -1); // swipe up: next channel
+      }
+    },
+    { passive: true },
+  );
+
   // ------------------------------------------------------------ modes
   function place() {
     if (mode !== "inline" || !slot) return;
@@ -307,7 +424,7 @@ export function createPlayer(root, { onExit, onRequestFull, onStop }) {
   function toInline(target) {
     if (mode === "full") {
       popScope(el);
-      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      leaveDeviceFullscreen();
     }
     mode = "inline";
     slot = target;
@@ -332,6 +449,7 @@ export function createPlayer(root, { onExit, onRequestFull, onStop }) {
     if (mode !== "full") pushScope(el);
     mode = "full";
     attach();
+    enterDeviceFullscreen();
     el.focus({ preventScroll: true });
     showOSD();
     // An error shown inline keeps its buttons; make them reachable now.
@@ -430,7 +548,9 @@ export function createPlayer(root, { onExit, onRequestFull, onStop }) {
   }
 
   el.addEventListener("mousemove", () => showOSD());
-  video.addEventListener("click", () => {
+  el.addEventListener("click", (e) => {
+    if (swiped) return void (swiped = false);
+    if (onControls(e.target)) return;
     if (mode === "inline") return onRequestFull();
     if (el.classList.contains("osd-visible")) hideOSD();
     else showOSD();
@@ -474,6 +594,7 @@ export function createPlayer(root, { onExit, onRequestFull, onStop }) {
       catchup = programme;
       store.addRecent(c.id);
       setPlaying();
+      setupMediaSession();
       start();
       showOSD();
       clearInterval(infoTimer);
@@ -500,7 +621,9 @@ export function createPlayer(root, { onExit, onRequestFull, onStop }) {
       clearInterval(infoTimer);
       clearTimeout(osdTimer);
       clearTimeout(digitTimer);
-      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      leaveDeviceFullscreen();
+      if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
+      clearMediaSession();
       await engine.stop();
       el.remove();
       el.classList.remove("inline", "full", "osd-visible");
