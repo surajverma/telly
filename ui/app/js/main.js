@@ -5,7 +5,7 @@
 //   #/guide
 //   #/play/<id>[?start=&end=&srno=&title=]   (catch-up when start/end given)
 
-import { fetchChannels, fetchLoginStatus } from "./api.js";
+import { CHANNELS_MAX_AGE, cachedChannels, fetchChannels, fetchLoginStatus } from "./api.js";
 import { compactQuery, isCompact, isTouch } from "./layout.js";
 import { focusEl, focusFirst, handleArrow } from "./nav.js";
 import { closeModal, isModalOpen, openLogin, openSettings } from "./modals.js";
@@ -251,7 +251,7 @@ async function reload() {
     renderNav(activeKeyFor(parseRoute()));
     toast(`Loaded ${store.channels.length} channels`);
   } catch (err) {
-    toast(`Couldn't reload: ${err.message}`, 4000);
+    toast(`Couldn't reload: ${bootError(err)}`, 5000);
   }
 }
 
@@ -296,6 +296,7 @@ function isBack(key, e) {
 
 function handleBack() {
   if (isModalOpen()) return closeModal();
+  if (player.isFull && player.closeMenu()) return true;
   if (player.isFull) return exitPlayer();
   const inSidebar = sidebarEl.contains(document.activeElement);
   // Back while a channel plays inline stops it (from the sidebar too).
@@ -403,15 +404,37 @@ function splash(text, retry) {
   if (btn) btn.focus();
 }
 
+/** Explain a failed channel-list request in terms the user can act on. */
+function bootError(err) {
+  if (err.status === 404 || err.notJSON)
+    return "Telly reached a server, but it isn't JioTV Go (no channel list at /channels). Check that JIOTV_UPSTREAM points at JioTV Go.";
+  if (err.status === 502 || err.status === 503 || err.status === 504)
+    return `Telly can't reach JioTV Go (HTTP ${err.status}). Is JioTV Go running, and is JIOTV_UPSTREAM correct?`;
+  if (err.status) return `JioTV Go returned an error (HTTP ${err.status}). Check its logs, then try again.`;
+  return "Can't reach the Telly server. Check your network connection.";
+}
+
 async function boot() {
   registerServiceWorker();
   renderNav("");
-  splash("Loading channels…");
-  try {
-    store.setChannels(await fetchChannels());
-  } catch (err) {
-    splash(`Couldn't reach JioTV Go (${err.message}). Is the server running?`, boot);
-    return;
+  // Start from the channel list saved on this device when there is one, so
+  // Telly opens instantly and JioTV Go isn't asked on every launch.
+  const cached = cachedChannels();
+  if (cached) {
+    store.setChannels(cached.value);
+    if (Date.now() - cached.at > CHANNELS_MAX_AGE) {
+      fetchChannels()
+        .then((list) => store.setChannels(list))
+        .catch(() => {});
+    }
+  } else {
+    splash("Loading channels…");
+    try {
+      store.setChannels(await fetchChannels());
+    } catch (err) {
+      splash(bootError(err), boot);
+      return;
+    }
   }
   ready = true;
   if (!location.hash) history.replaceState(null, "", "#/browse/all");
@@ -422,6 +445,10 @@ async function boot() {
     showView({ name: "browse", filter: "all" }, { focus: false });
   }
   route();
+
+  // Optionally pick up where the user left off, like a TV.
+  const last = store.byId.get(store.recent[0]);
+  if (store.settings.resumeLast && last && r.name === "browse" && r.filter === "all") play(last);
 
   store.loggedIn = await fetchLoginStatus();
   if (store.loggedIn === false && !sessionStorage.getItem("telly.loginPrompted")) {

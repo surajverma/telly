@@ -137,7 +137,9 @@ The UI and JioTV Go **must share an origin**. JioTV Go sends no CORS headers on 
   - Up/Down or Channel +/- zaps through the list you came from.
   - Favourite, mute and full-screen buttons.
   - In catch-up, Left/Right seek 30 s.
-  - If playback fails, Retry or open JioTV Go's own player.
+  - Quality menu (Auto or a fixed resolution) and audio-track menu, shown only when the stream offers more than one.
+  - A frozen stream reconnects by itself, at most 3 times in 2 minutes; then Telly stops and says so instead of retrying forever.
+  - If playback fails, the message says why (for example "needs a separate JioTV subscription" or "sign-in may have expired"), with Retry or JioTV Go's own player.
 - **Playback.**
   - hls.js for regular channels.
   - Shaka with Widevine for DRM channels, falling back to HLS.
@@ -147,6 +149,7 @@ The UI and JioTV Go **must share an origin**. JioTV Go sends no CORS headers on 
   - Stream quality (Auto/High/Medium/Low).
   - Hide subscription-only channels.
   - Live preview on/off, and inline or full-screen playback.
+  - Resume the last channel when Telly opens (off by default).
   - Reload channels, and a link to the classic UI.
 - **Phones and tablets.**
   - Bottom tab bar (Home, Guide, Search, Favorites, Settings), category chips, and a player pinned at the top while you scroll.
@@ -161,6 +164,12 @@ The UI and JioTV Go **must share an origin**. JioTV Go sends no CORS headers on 
   - Spatial navigation for TV remotes and arrow keys.
   - Colour keys: red Settings, green Favorites, yellow toggle favourite, blue Reload.
   - A phone layout below 900 px wide.
+
+**Light on the server.** Telly is built for JioTV Go running on modest hardware:
+- The channel list and sign-in status are kept on each device (refreshed every 6 and 12 hours, or with Reload / when Settings opens), so opening Telly doesn't make JioTV Go rebuild them.
+- EPG is fetched only for channels on screen, a few at a time, and kept for 30 minutes.
+- Logos are cached by the service worker. There is no search across programme titles, since that would mean fetching every channel's guide.
+- The live preview (desktop/TV) starts only after you rest on a tile, and can be turned off.
 
 **Keys:** arrows move · Enter selects · Esc/Back returns · `S` settings · `V` favourites · `F` favourite · `R` reload · `/` search · `G` guide · digits jump to a channel.
 

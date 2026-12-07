@@ -8,6 +8,7 @@ const DEFAULT_SETTINGS = {
   hidePremium: true, // hide channels that need a separate subscription
   preview: true, // live preview of the focused channel in the hero
   playMode: "inline", // inline: play in the hero first | full: straight to full screen
+  resumeLast: false, // play the last-watched channel when Telly opens
   languages: [], // language ids to show; empty = all
 };
 

@@ -15,6 +15,13 @@ import { store } from "./store.js";
 import { $, fill, fmtDuration, fmtTime, h, icon, initials, tileColors, toast } from "./util.js";
 
 const OSD_TIMEOUT = 4500;
+// Stall recovery: a picture frozen this long is reloaded, at most
+// MAX_RECOVERIES times per RECOVERY_WINDOW, so a dead channel can't make
+// Telly hammer the server.
+const STALL_MS = 12_000;
+const START_TIMEOUT_MS = 25_000;
+const MAX_RECOVERIES = 3;
+const RECOVERY_WINDOW = 2 * 60_000;
 
 export function createPlayer(root, { onExit, onRequestFull, onStop }) {
   const video = h("video", { class: "player-video", playsinline: true, autoplay: true });
@@ -35,6 +42,10 @@ export function createPlayer(root, { onExit, onRequestFull, onStop }) {
   const prevBtn = btn("osd-prev", "Previous channel (Up)", icon("up"), () => zap(-1));
   const nextBtn = btn("osd-next-ch", "Next channel (Down)", icon("down"), () => zap(1));
   const pipBtn = btn("osd-pip", "Picture in picture", icon("pip"), () => togglePip());
+  const qualityBtn = btn("osd-quality osd-pill", "Quality", "Auto", () => openMenu("quality"));
+  const audioBtn = btn("osd-audio", "Audio track", icon("audio"), () => openMenu("audio"));
+  qualityBtn.hidden = audioBtn.hidden = true;
+  const menu = h("div", { class: "osd-menu", role: "menu", hidden: true });
   pipBtn.hidden = !document.pictureInPictureEnabled;
 
   const el = h(
@@ -59,9 +70,22 @@ export function createPlayer(root, { onExit, onRequestFull, onStop }) {
           h("div", { class: "osd-time" }),
           h("div", { class: "osd-next" }),
         ),
-        h("div", { class: "osd-actions" }, prevBtn, nextBtn, playBtn, favBtn, muteBtn, pipBtn, fsBtn),
+        h(
+          "div",
+          { class: "osd-actions" },
+          prevBtn,
+          nextBtn,
+          playBtn,
+          favBtn,
+          muteBtn,
+          audioBtn,
+          qualityBtn,
+          pipBtn,
+          fsBtn,
+        ),
       ),
     ),
+    menu,
     h("div", { class: "player-msg", hidden: true }),
     h("div", { class: "player-spinner", hidden: true }),
     h("div", { class: "numentry", hidden: true }),
@@ -109,7 +133,7 @@ export function createPlayer(root, { onExit, onRequestFull, onStop }) {
   }
 
   function hideOSD() {
-    if (!msg.hidden) return; // keep controls up while an error is shown
+    if (!msg.hidden || !menu.hidden) return; // keep controls up for errors and menus
     el.classList.remove("osd-visible");
     if (osd.contains(document.activeElement)) el.focus({ preventScroll: true });
   }
@@ -197,7 +221,7 @@ export function createPlayer(root, { onExit, onRequestFull, onStop }) {
   function errorActions() {
     const c = channel;
     return [
-      h("button", { class: "btn focusable", type: "button", onclick: () => start() }, "Retry"),
+      h("button", { class: "btn focusable", type: "button", onclick: () => start({ fresh: true }) }, "Retry"),
       h(
         "a",
         { class: "btn btn-ghost focusable", href: classicPlayerURL(c), target: "_blank", rel: "noopener" },
@@ -209,24 +233,165 @@ export function createPlayer(root, { onExit, onRequestFull, onStop }) {
     ];
   }
 
-  async function start() {
+  // ------------------------------------------------------------ start + recovery
+  let everPlayed = false; // this channel has shown a frame since it was opened
+  let recoveries = []; // timestamps of automatic reloads
+  let lastPos = -1;
+  let lastProgressAt = 0;
+  let startedAt = 0;
+  let resumeAt = null; // catch-up position to restore after a reload
+  let watchdog;
+
+  /**
+   * (Re)load the current channel. `fresh` (a new channel or the user's Retry)
+   * resets the recovery budget; automatic recoveries keep it.
+   */
+  async function start({ fresh = true, recovering = false } = {}) {
     const c = channel;
+    if (fresh) {
+      everPlayed = false;
+      recoveries = [];
+      resumeAt = null;
+    }
+    closeMenu(false);
     setMessage("");
     spinner.hidden = false;
-    unmute.hidden = true;
+    if (!recovering) unmute.hidden = true;
     renderInfo();
+    updateTrackButtons();
     if (!catchup) {
       fetchEPG(c.id, 0, { priority: true }).then(() => channel === c && renderInfo());
     }
     const source = catchup ? catchupSource(c, catchup) : liveSource(c, store.settings.quality);
-    const handleError = (text) => {
+    const handleError = (text, info = {}) => {
       if (channel !== c) return;
+      // A channel that was playing and then failed gets a few quiet retries.
+      if (everPlayed && recover()) return;
       let hint = text;
-      if (store.loggedIn === false) hint += " You are not signed in to JioTV — open Settings (S) to sign in.";
-      else if (c.premium) hint += " This channel needs a separate subscription.";
+      const authProblem = info.status === 401 || info.status === 403;
+      if (store.loggedIn === false && !authProblem) hint += " You are not signed in to JioTV: open Settings to sign in.";
+      else if (c.premium && !/subscription/i.test(hint)) hint += " This channel needs a separate subscription.";
       setMessage(hint, errorActions());
     };
-    await engine.play(source, { muted: false, onError: handleError });
+    startedAt = lastProgressAt = Date.now();
+    lastPos = -1;
+    clearInterval(watchdog);
+    watchdog = setInterval(checkProgress, 2000);
+    await engine.play(source, { muted: recovering ? video.muted : false, onError: handleError });
+  }
+
+  function checkProgress() {
+    if (mode === "closed" || !msg.hidden) return;
+    const now = Date.now();
+    if (video.paused && (everPlayed || video.readyState >= 2)) {
+      lastProgressAt = startedAt = now; // paused (by the user or autoplay rules), not stuck
+      return;
+    }
+    if (video.currentTime !== lastPos) {
+      lastPos = video.currentTime;
+      if (video.currentTime > 0 && !video.paused) {
+        everPlayed = true;
+        lastProgressAt = now;
+      }
+      return;
+    }
+    if (everPlayed && now - lastProgressAt > STALL_MS) recover();
+    else if (!everPlayed && now - startedAt > START_TIMEOUT_MS) {
+      setMessage("This channel is taking too long to start.", errorActions());
+    }
+  }
+
+  /** Reload a stalled/failed stream if the budget allows. Returns whether it did. */
+  function recover() {
+    const now = Date.now();
+    recoveries = recoveries.filter((t) => now - t < RECOVERY_WINDOW);
+    if (recoveries.length >= MAX_RECOVERIES) {
+      setMessage("Playback keeps stopping. JioTV or the network may be having trouble.", errorActions());
+      return false;
+    }
+    recoveries.push(now);
+    if (catchup && video.currentTime > 0) resumeAt = video.currentTime;
+    toast("Reconnecting…", 2000);
+    start({ fresh: false, recovering: true });
+    return true;
+  }
+
+  video.addEventListener("loadedmetadata", () => {
+    if (resumeAt != null && catchup) {
+      video.currentTime = resumeAt;
+      resumeAt = null;
+    }
+  });
+
+  // ------------------------------------------------------------ quality and audio menus
+  let menuKind = null;
+
+  function updateTrackButtons() {
+    const levels = engine.levels();
+    const cur = engine.currentLevel();
+    qualityBtn.hidden = levels.length < 2;
+    qualityBtn.textContent = cur.auto ? "Auto" : cur.height ? `${cur.height}p` : "Quality";
+    audioBtn.hidden = engine.audioTracks().length < 2;
+    if (menuKind) renderMenu(); // keep ticks current
+  }
+  engine.onTracks = updateTrackButtons;
+
+  function renderMenu() {
+    const item = (label, detail, active, onPick) =>
+      h(
+        "button",
+        {
+          class: `osd-menu-item focusable${active ? " active" : ""}`,
+          type: "button",
+          role: "menuitemradio",
+          "aria-checked": String(active),
+          onclick: () => {
+            onPick();
+            closeMenu();
+          },
+        },
+        h("span", { class: "osd-menu-check", "aria-hidden": "true" }, active ? "✓" : ""),
+        h("span", null, label),
+        detail ? h("small", null, detail) : null,
+      );
+    if (menuKind === "quality") {
+      const cur = engine.currentLevel();
+      fill(
+        menu,
+        h("div", { class: "osd-menu-title" }, "Quality"),
+        item("Auto", cur.auto && cur.height ? `now ${cur.height}p` : "adapts to your connection", cur.auto, () =>
+          engine.setLevel(-1),
+        ),
+        engine.levels().map((l) => item(l.label, l.detail, !cur.auto && l.id === cur.id, () => engine.setLevel(l.id))),
+      );
+    } else if (menuKind === "audio") {
+      fill(
+        menu,
+        h("div", { class: "osd-menu-title" }, "Audio"),
+        engine.audioTracks().map((t) => item(t.label, "", t.active, () => engine.setAudio(t.id))),
+      );
+    }
+  }
+
+  function openMenu(kind) {
+    if (menuKind === kind) return closeMenu();
+    menuKind = kind;
+    renderMenu();
+    menu.hidden = false;
+    showOSD();
+    const active = $(".osd-menu-item.active", menu) || $(".osd-menu-item", menu);
+    if (active) focusEl(active, { scroll: false });
+  }
+
+  /** Close the quality/audio menu. Returns true if one was open. */
+  function closeMenu(refocus = true) {
+    if (!menuKind) return false;
+    const kind = menuKind;
+    menuKind = null;
+    menu.hidden = true;
+    if (refocus && mode === "full") focusEl(kind === "quality" ? qualityBtn : audioBtn, { scroll: false });
+    showOSD();
+    return true;
   }
 
   video.addEventListener("playing", () => {
@@ -288,7 +453,7 @@ export function createPlayer(root, { onExit, onRequestFull, onStop }) {
     store.addRecent(c.id);
     setPlaying();
     if (mode === "full") history.replaceState(null, "", `#/play/${encodeURIComponent(c.id)}`);
-    start();
+    start({ fresh: true });
     showOSD();
   }
 
@@ -481,7 +646,20 @@ export function createPlayer(root, { onExit, onRequestFull, onStop }) {
       }, 1300);
       return true;
     }
-    const osdFocused = osd.contains(document.activeElement) || msg.contains(document.activeElement);
+    if (menuKind) {
+      const items = [...menu.querySelectorAll(".osd-menu-item")];
+      const i = items.indexOf(document.activeElement);
+      if (k === "ArrowUp" || k === "ArrowDown") {
+        const next = items[Math.max(0, Math.min(items.length - 1, i + (k === "ArrowUp" ? -1 : 1)))];
+        if (next) focusEl(next, { scroll: false });
+        showOSD();
+        return true;
+      }
+      if (k === "ArrowLeft" || k === "ArrowRight") return true;
+      if (k === "Enter" || k === " ") return false; // pick the focused item natively
+    }
+    const osdFocused =
+      osd.contains(document.activeElement) || msg.contains(document.activeElement) || menu.contains(document.activeElement);
     switch (k) {
       case "ArrowUp":
       case "ChannelUp":
@@ -577,6 +755,7 @@ export function createPlayer(root, { onExit, onRequestFull, onStop }) {
     },
     onKey,
     toggleMute,
+    closeMenu,
     /**
      * Play `c`. `slot` docks the player inline over that element; without it
      * the player opens full. Re-opening the channel that is already playing
@@ -595,7 +774,7 @@ export function createPlayer(root, { onExit, onRequestFull, onStop }) {
       store.addRecent(c.id);
       setPlaying();
       setupMediaSession();
-      start();
+      start({ fresh: true });
       showOSD();
       clearInterval(infoTimer);
       infoTimer = setInterval(() => {
@@ -619,8 +798,10 @@ export function createPlayer(root, { onExit, onRequestFull, onStop }) {
       slot = null;
       slotObserver.disconnect();
       clearInterval(infoTimer);
+      clearInterval(watchdog);
       clearTimeout(osdTimer);
       clearTimeout(digitTimer);
+      closeMenu(false);
       leaveDeviceFullscreen();
       if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
       clearMediaSession();

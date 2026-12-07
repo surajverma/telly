@@ -1,6 +1,6 @@
 // Settings and sign-in dialogs.
 
-import { fetchLoginStatus, logout, sendOTP, verifyOTP } from "./api.js";
+import { fetchLoginStatus, logout, rememberLoginStatus, sendOTP, verifyOTP } from "./api.js";
 import { isTouch } from "./layout.js";
 import { focusEl, focusFirst, popScope, pushScope } from "./nav.js";
 import { install, installMode } from "./pwa.js";
@@ -129,9 +129,16 @@ export function openSettings({ onReload }) {
                   return;
                 }
                 await logout();
-                store.loggedIn = await fetchLoginStatus();
+                rememberLoginStatus(false);
+                store.loggedIn = await fetchLoginStatus({ maxAge: 0 });
                 toast("Signed out");
                 renderAccount();
+  // Opening Settings re-checks the account (one request, only on demand).
+  fetchLoginStatus({ maxAge: 0 }).then((state) => {
+    if (state === store.loggedIn) return;
+    store.loggedIn = state;
+    if (account.isConnected) renderAccount();
+  });
               },
             },
             "Sign out",
@@ -140,6 +147,12 @@ export function openSettings({ onReload }) {
     );
   };
   renderAccount();
+  // Opening Settings re-checks the account (one request, only on demand).
+  fetchLoginStatus({ maxAge: 0 }).then((state) => {
+    if (state === store.loggedIn) return;
+    store.loggedIn = state;
+    if (account.isConnected) renderAccount();
+  });
 
   fill(
     body,
@@ -151,6 +164,7 @@ export function openSettings({ onReload }) {
       ? null
       : row("Live preview", "Play the focused channel, muted, in the top panel.", toggle("preview")),
     row("Play channels", "Inline plays in the top panel first; select it again for full screen.", playMode),
+    row("Resume last channel", "Start playing the channel you watched last when Telly opens.", toggle("resumeLast")),
     row(
       "Reload channel list",
       "Fetch channels again from JioTV Go.",
@@ -273,6 +287,7 @@ export function openLogin() {
     try {
       if (await verifyOTP(n, code)) {
         store.loggedIn = true;
+        rememberLoginStatus(true);
         closeModal();
         toast("Signed in to JioTV");
         store.emit("login");

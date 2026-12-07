@@ -46,8 +46,49 @@ export const LANGUAGES = {
 
 async function getJSON(url, opts) {
   const res = await fetch(url, { credentials: "same-origin", ...opts });
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText} (${url})`);
-  return res.json();
+  if (!res.ok) {
+    const err = new Error(`${res.status} ${res.statusText} (${url})`);
+    err.status = res.status;
+    throw err;
+  }
+  try {
+    return await res.json();
+  } catch {
+    const err = new Error(`Not JSON (${url})`);
+    err.notJSON = true;
+    throw err;
+  }
+}
+
+// ---------------------------------------------------------------- device-side caches
+// Kept on the device so opening Telly doesn't hit JioTV Go (often on modest
+// hardware) for things that rarely change.
+
+const CHANNELS_KEY = "telly.channels.v1";
+const LOGIN_KEY = "telly.login.v1";
+export const CHANNELS_MAX_AGE = 6 * 3600 * 1000;
+const LOGIN_MAX_AGE = 12 * 3600 * 1000;
+
+function readCache(key) {
+  try {
+    return JSON.parse(localStorage.getItem(key) || "null");
+  } catch {
+    return null;
+  }
+}
+
+function writeCache(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify({ at: Date.now(), value }));
+  } catch {
+    /* storage full or disabled */
+  }
+}
+
+/** The channel list from the last visit: {at, value} or null. */
+export function cachedChannels() {
+  const hit = readCache(CHANNELS_KEY);
+  return hit && Array.isArray(hit.value) && hit.value.length ? hit : null;
 }
 
 function logoURL(raw) {
@@ -79,6 +120,7 @@ export async function fetchChannels() {
     }));
   list.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true }));
   list.forEach((c, i) => (c.number = i + 1));
+  writeCache(CHANNELS_KEY, list);
   return list;
 }
 
@@ -190,17 +232,27 @@ export function nowNext(list, at = Date.now()) {
  * marker that differs when logged in, so read that via the /classic route the
  * reverse proxy exposes. Returns true, false, or null when unknown.
  */
-export async function fetchLoginStatus() {
+export async function fetchLoginStatus({ maxAge = LOGIN_MAX_AGE } = {}) {
+  // The classic page is heavy for JioTV Go to render (it lists every
+  // channel), so the answer is remembered for a while.
+  const hit = readCache(LOGIN_KEY);
+  if (hit && typeof hit.value === "boolean" && Date.now() - hit.at < maxAge) return hit.value;
   try {
     const res = await fetch("/classic", { credentials: "same-origin" });
     if (!res.ok) return null;
     const html = await res.text();
-    if (html.includes("You have already logged in")) return true;
-    if (html.includes("login_modal.showModal()")) return false;
-    return null;
+    let state = null;
+    if (html.includes("You have already logged in")) state = true;
+    else if (html.includes("login_modal.showModal()")) state = false;
+    if (state !== null) writeCache(LOGIN_KEY, state);
+    return state;
   } catch {
     return null;
   }
+}
+
+export function rememberLoginStatus(state) {
+  writeCache(LOGIN_KEY, state);
 }
 
 /** `number` is the 10-digit Jio number without +91. */

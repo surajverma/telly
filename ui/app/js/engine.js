@@ -1,5 +1,9 @@
 // Playback engine: hls.js for HLS, Shaka for DRM (DASH + Widevine), native
 // HLS where the browser has it (Safari/iOS). One Engine per <video>.
+//
+// Besides playing, it exposes the stream's quality levels and audio tracks
+// (both players can switch them mid-stream) and reports failures with the
+// server's own message where there is one.
 
 import { loadScript } from "./util.js";
 
@@ -23,17 +27,83 @@ async function widevineAvailable() {
   }
 }
 
+/** Pull a readable reason out of an error response body (JSON or text). */
+function serverMessage(body) {
+  if (!body || typeof body !== "string") return "";
+  const text = body.trim();
+  if (text.startsWith("#EXTM3U") || text.startsWith("<")) return "";
+  try {
+    const json = JSON.parse(text);
+    return String(json.message || json.error || json.Message || "").slice(0, 160);
+  } catch {
+    return text.slice(0, 160);
+  }
+}
+
+/**
+ * Turn an HTTP status and server message into a sentence for the user.
+ * Exported for tests.
+ */
+export function describeFailure(status, message = "") {
+  const msg = message.replace(/\s+/g, " ").trim();
+  if (/no eligible plans|subscri/i.test(msg)) return "This channel needs a separate JioTV subscription.";
+  if (status === 401 || status === 403)
+    return `JioTV refused this stream (HTTP ${status}). Your sign-in may have expired: open Settings to sign in again.`;
+  if (status === 404) return "JioTV Go has no stream for this channel right now.";
+  if (status >= 500) return `JioTV Go couldn't get this stream (HTTP ${status})${msg ? `: ${msg}` : "."}`;
+  if (status) return `The stream could not be loaded (HTTP ${status}).`;
+  return msg || "The stream could not be played.";
+}
+
+const languageNames = (() => {
+  try {
+    return new Intl.DisplayNames(["en"], { type: "language" });
+  } catch {
+    return null;
+  }
+})();
+
+function languageLabel(code, fallback) {
+  if (!code || code === "und") return fallback;
+  try {
+    return languageNames?.of(code) || code;
+  } catch {
+    return code;
+  }
+}
+
+function mbps(bps) {
+  return bps ? `${(bps / 1e6).toFixed(bps < 1e6 ? 2 : 1)} Mbps` : "";
+}
+
+/** Label levels by height; add bitrate where two share a height. */
+function labelLevels(levels) {
+  const heights = new Map();
+  for (const l of levels) heights.set(l.height, (heights.get(l.height) || 0) + 1);
+  return levels.map((l) => ({
+    ...l,
+    label: l.height
+      ? heights.get(l.height) > 1
+        ? `${l.height}p · ${mbps(l.bitrate)}`
+        : `${l.height}p`
+      : mbps(l.bitrate) || "Level",
+    detail: l.height ? mbps(l.bitrate) : "",
+  }));
+}
+
 export class Engine {
   constructor(video) {
     this.video = video;
     this.hls = null;
     this.shaka = null;
     this.token = 0;
+    /** Called when the available levels/audio tracks or the active ones change. */
+    this.onTracks = null;
   }
 
   /**
    * Play `source` ({type, url, licenseUrl?, fallback?, vod?}).
-   * `onError(message)` is called once if playback cannot start or dies.
+   * `onError(message, {status})` is called once if playback cannot start or dies.
    * Resolves to the source type actually used.
    */
   async play(source, { muted = false, onError = () => {} } = {}) {
@@ -56,13 +126,17 @@ export class Engine {
       }
       if (stale()) return null;
       if (!source.fallback) {
-        onError("This channel needs DRM, which this browser could not use.");
+        onError("This channel needs DRM, which this browser could not use.", {});
         return null;
       }
       source = source.fallback;
     }
     await this.#playHls(source, stale, onError);
     return "hls";
+  }
+
+  #tracksChanged() {
+    if (this.onTracks) this.onTracks();
   }
 
   async #playHls(source, stale, onError) {
@@ -76,7 +150,24 @@ export class Engine {
         lowLatencyMode: false,
         backBufferLength: source.vod ? 60 : 30,
         liveSyncDurationCount: 3,
-        manifestLoadingMaxRetry: 3,
+        // The first playlist request makes JioTV Go call Jio. When it answers
+        // with an error that's usually definitive (no subscription, signed
+        // out), so don't repeat it: no retry on 4xx, one on 5xx, and quick
+        // retries only for real network timeouts.
+        manifestLoadPolicy: {
+          default: {
+            maxTimeToFirstByteMs: Infinity,
+            maxLoadTimeMs: 20000,
+            timeoutRetry: { maxNumRetry: 2, retryDelayMs: 0, maxRetryDelayMs: 0 },
+            errorRetry: {
+              maxNumRetry: 1,
+              retryDelayMs: 1000,
+              maxRetryDelayMs: 1000,
+              shouldRetry: (_cfg, _count, _timeout, response, retry) =>
+                response && response.code >= 400 && response.code < 500 ? false : retry,
+            },
+          },
+        },
         levelLoadingMaxRetry: 4,
         fragLoadingMaxRetry: 4,
       });
@@ -91,21 +182,31 @@ export class Engine {
           hls.recoverMediaError();
         } else {
           const status = data.response && data.response.code;
+          const body = data.networkDetails && data.networkDetails.responseText;
           onError(
-            status
-              ? `The stream could not be loaded (HTTP ${status}).`
-              : `The stream could not be played (${data.details}).`,
+            status || body ? describeFailure(status, serverMessage(body)) : `The stream could not be played (${data.details}).`,
+            { status },
           );
         }
       });
       hls.on(Hls.Events.FRAG_LOADED, () => (networkRetries = 0));
+      for (const evt of [
+        Hls.Events.MANIFEST_PARSED,
+        Hls.Events.LEVEL_SWITCHED,
+        Hls.Events.AUDIO_TRACKS_UPDATED,
+        Hls.Events.AUDIO_TRACK_SWITCHED,
+      ]) {
+        hls.on(evt, () => !stale() && this.#tracksChanged());
+      }
       hls.loadSource(source.url);
       hls.attachMedia(video);
     } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
       video.src = source.url;
-      video.addEventListener("error", () => !stale() && onError("The stream could not be played."), { once: true });
+      video.addEventListener("error", () => !stale() && onError("The stream could not be played.", {}), {
+        once: true,
+      });
     } else {
-      onError("This browser cannot play HLS streams.");
+      onError("This browser cannot play HLS streams.", {});
       return;
     }
     await this.#start(stale);
@@ -140,10 +241,14 @@ export class Engine {
     player.addEventListener("error", (evt) => {
       if (stale()) return;
       const detail = evt.detail || {};
-      if (started && detail.severity === 2) onError(`Playback stopped (Shaka error ${detail.code}).`);
+      if (started && detail.severity === 2) onError(`Playback stopped (Shaka error ${detail.code}).`, {});
     });
+    for (const evt of ["trackschanged", "variantchanged", "adaptation", "abrstatuschanged"]) {
+      player.addEventListener(evt, () => !stale() && this.#tracksChanged());
+    }
     await player.load(source.url);
     started = true;
+    this.#tracksChanged();
     await this.#start(stale);
   }
 
@@ -161,6 +266,105 @@ export class Engine {
         /* user will press play */
       }
     }
+  }
+
+  // ------------------------------------------------------------ tracks
+
+  /**
+   * Video quality levels, best first: [{id, label, detail, height, bitrate}].
+   * Audio-only renditions are left out. Empty when there's nothing to choose.
+   */
+  levels() {
+    if (this.hls) {
+      const list = this.hls.levels
+        .map((l, id) => ({ id, height: l.height || 0, bitrate: l.bitrate || 0, video: Boolean(l.videoCodec || l.height) }))
+        .filter((l) => l.video);
+      list.sort((a, b) => b.height - a.height || b.bitrate - a.bitrate);
+      return labelLevels(list);
+    }
+    if (this.shaka) {
+      const lang = this.shaka.getVariantTracks().find((t) => t.active)?.language;
+      const best = new Map(); // height -> track with the highest bandwidth
+      for (const t of this.shaka.getVariantTracks()) {
+        if (!t.height || (lang && t.language !== lang)) continue;
+        const cur = best.get(t.height);
+        if (!cur || t.bandwidth > cur.bandwidth) best.set(t.height, t);
+      }
+      const list = [...best.values()]
+        .map((t) => ({ id: t.id, height: t.height, bitrate: t.videoBandwidth || t.bandwidth }))
+        .sort((a, b) => b.height - a.height);
+      return labelLevels(list);
+    }
+    return [];
+  }
+
+  /** {auto, id, height} for the level playing now. */
+  currentLevel() {
+    if (this.hls) {
+      const auto = this.hls.autoLevelEnabled;
+      const id = this.hls.currentLevel;
+      const l = this.hls.levels[id];
+      return { auto, id: auto ? -1 : id, height: l ? l.height : 0 };
+    }
+    if (this.shaka) {
+      const auto = this.shaka.getConfiguration().abr.enabled;
+      const t = this.shaka.getVariantTracks().find((x) => x.active);
+      return { auto, id: auto ? -1 : t?.id, height: t?.height || 0 };
+    }
+    return { auto: true, id: -1, height: 0 };
+  }
+
+  /** Pick a level by id, or -1 for automatic. */
+  setLevel(id) {
+    if (this.hls) {
+      // nextLevel switches at the next segment, without a stall.
+      this.hls.nextLevel = id;
+      if (id === -1) this.hls.currentLevel = -1;
+    } else if (this.shaka) {
+      if (id === -1) {
+        this.shaka.configure({ abr: { enabled: true } });
+      } else {
+        const t = this.shaka.getVariantTracks().find((x) => x.id === id);
+        this.shaka.configure({ abr: { enabled: false } });
+        if (t) this.shaka.selectVariantTrack(t, true);
+      }
+    }
+    this.#tracksChanged();
+  }
+
+  /** Audio tracks: [{id, label, active}]. Empty or one entry: nothing to choose. */
+  audioTracks() {
+    if (this.hls) {
+      const current = this.hls.audioTrack;
+      return this.hls.audioTracks.map((t, id) => ({
+        id,
+        // Prefer the language when the name is generic ("audio_2", "und").
+        label:
+          t.name && !/^(audio|track|stereo|und)?[\s_-]*\d*$/i.test(t.name)
+            ? t.name
+            : languageLabel(t.lang, t.name || `Track ${id + 1}`),
+        active: id === current,
+      }));
+    }
+    if (this.shaka) {
+      const active = this.shaka.getVariantTracks().find((t) => t.active)?.language;
+      const seen = new Set();
+      return this.shaka
+        .getAudioLanguagesAndRoles()
+        .filter((x) => !seen.has(x.language) && seen.add(x.language))
+        .map((x, i) => ({
+          id: x.language,
+          label: languageLabel(x.language, `Track ${i + 1}`),
+          active: x.language === active,
+        }));
+    }
+    return [];
+  }
+
+  setAudio(id) {
+    if (this.hls) this.hls.audioTrack = id;
+    else if (this.shaka) this.shaka.selectAudioLanguage(id);
+    this.#tracksChanged();
   }
 
   async stop() {

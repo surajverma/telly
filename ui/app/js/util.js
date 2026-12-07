@@ -154,6 +154,7 @@ const ICON_PATHS = {
   pip: "M3 5h18v14H3zM12 12h7v5h-7z",
   close: "M6 6l12 12M18 6 6 18",
   expand: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5",
+  audio: "M4 15v-3a8 8 0 0 1 16 0v3M4 15a2 2 0 0 0 2 2h1v-6H6a2 2 0 0 0-2 2zM20 15a2 2 0 0 1-2 2h-1v-6h1a2 2 0 0 1 2 2z",
 };
 
 export function icon(name) {

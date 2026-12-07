@@ -250,6 +250,43 @@ function ensureTestStream() {
   return r.status === 0;
 }
 
+// A second test stream with two video qualities and two audio languages, to
+// exercise the quality/audio menus. Channels with an even id get it.
+const MULTI_DIR = join(ROOT, "dev", ".cache", "multi");
+function ensureMultiStream() {
+  if (existsSync(join(MULTI_DIR, "master.m3u8"))) return true;
+  mkdirSync(MULTI_DIR, { recursive: true });
+  const r = spawnSync(
+    "ffmpeg",
+    [
+      "-loglevel", "error", "-y",
+      "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=25",
+      "-f", "lavfi", "-i", "sine=frequency=440",
+      "-f", "lavfi", "-i", "sine=frequency=880",
+      "-t", "60",
+      "-map", "0:v", "-map", "0:v", "-map", "1:a", "-map", "2:a",
+      "-c:v", "libx264", "-preset", "veryfast", "-g", "50",
+      "-s:v:0", "1280x720", "-b:v:0", "2500k",
+      "-s:v:1", "640x360", "-b:v:1", "600k",
+      "-c:a", "aac", "-b:a", "96k",
+      "-var_stream_map",
+      "v:0,agroup:aud v:1,agroup:aud a:0,agroup:aud,language:hin,name:Hindi,default:yes a:1,agroup:aud,language:eng,name:English",
+      "-master_pl_name", "master.m3u8",
+      "-f", "hls", "-hls_time", "4", "-hls_playlist_type", "vod",
+      "-hls_segment_filename", join(MULTI_DIR, "s%v_%d.ts"),
+      join(MULTI_DIR, "v%v.m3u8"),
+    ],
+    { stdio: "inherit" },
+  );
+  return r.status === 0;
+}
+
+const stallHits = [];
+let stallManifest = 0;
+// MOCK_STALL_ID=<channel id>: that channel plays two segments, then its
+// segment requests hang, to test stall recovery.
+const STALL_ID = process.env.MOCK_STALL_ID || "";
+
 let loggedIn = true;
 
 function json(res, body, status = 200) {
@@ -293,11 +330,27 @@ async function mock(req, res) {
   }
   if (p.startsWith("/live/mpd/") || p.startsWith("/live/key/"))
     return json(res, { message: "DRM not available in mock" }, 500);
-  if (/^\/live\/(\w+\/)?[\w-]+$/.test(p) || p.startsWith("/catchup/stream/")) {
+  if ((m = p.match(/^\/live\/(?:\w+\/)?([\w-]+?)(?:\.m3u8)?$/)) || p.startsWith("/catchup/stream/")) {
     if (!ensureTestStream()) return json(res, { message: "ffmpeg missing: no test stream" }, 500);
+    const id = m ? m[1] : "";
+    if (id && id === STALL_ID) return res.writeHead(302, { Location: "/mock-stall/index.m3u8" }).end();
+    if (id && Number(id) % 2 === 0 && ensureMultiStream()) {
+      return res.writeHead(302, { Location: "/mock-multi/master.m3u8" }).end();
+    }
     res.writeHead(302, { Location: "/mock-stream/index.m3u8" }).end();
     return;
   }
+  if (p.startsWith("/mock-multi/")) return sendFile(res, normalize(join(MULTI_DIR, p.slice("/mock-multi/".length))));
+  if (p === "/mock-stall/index.m3u8") {
+    stallManifest++;
+    return sendFile(res, join(STREAM_DIR, "index.m3u8"));
+  }
+  if ((m = p.match(/^\/mock-stall\/index(\d+)\.ts$/))) {
+    stallHits.push(Date.now());
+    if (Number(m[1]) < 2) return sendFile(res, join(STREAM_DIR, `index${m[1]}.ts`));
+    return; // never answer: the stream stalls
+  }
+  if (p === "/mock-stall/hits") return json(res, { manifestLoads: stallManifest, segmentRequests: stallHits.length });
   if (p.startsWith("/mock-stream/")) return sendFile(res, normalize(join(STREAM_DIR, p.slice("/mock-stream/".length))));
   // jiotv_go's own index page; the UI reads it (through /classic) for sign-in status.
   if (p === "/classic" || p === "/") {
