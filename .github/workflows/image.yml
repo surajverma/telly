@@ -32,7 +32,9 @@ jobs:
           test "$tag" = "$app" && test "$tag" = "$pkg"
 
       - name: Syntax check
-        run: for f in ui/sw.js ui/app/js/*.js ui/app/js/views/*.js dev/serve.mjs tests/*.cjs; do node --check "$f"; done
+        run: |
+          for f in ui/sw.js ui/app/js/*.js ui/app/js/views/*.js dev/serve.mjs tests/*.cjs; do node --check "$f"; done
+          sh -n docker-entrypoint.sh
 
       - name: Install test tools
         run: |
@@ -42,6 +44,9 @@ jobs:
 
       - name: Smoke test
         run: npm test
+
+      - name: Container test
+        run: bash tests/container.sh
 
   image:
     needs: test

@@ -1,5 +1,5 @@
 # Only these go into the image.
 *
-!Caddyfile
+!docker/
 !docker-entrypoint.sh
 !ui/

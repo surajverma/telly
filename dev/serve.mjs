@@ -8,7 +8,7 @@
 // Windows PowerShell: set variables first, e.g. $env:JIOTV_URL = "https://tv.example.com"
 //
 // Serves ui/ at / and /app/*, and sends every other path to JioTV Go, the
-// same layout the Caddyfile sets up. PORT defaults to 8080.
+// same layout the container sets up. PORT defaults to 8080.
 
 import { spawnSync } from "node:child_process";
 import { createReadStream, existsSync, mkdirSync, statSync } from "node:fs";

@@ -1,0 +1,98 @@
+# Telly container: serves the UI and passes everything else to JioTV Go, so
+# both share one origin. That is required, not cosmetic: jiotv_go sends no
+# CORS headers on /render.ts (video segments), so a UI on another origin
+# can't play streams.
+#
+# docker-entrypoint.sh fills in the __PLACEHOLDERS__ from the environment
+# (JIOTV_UPSTREAM, PORT, TRUSTED_PROXIES) and writes the result to
+# /etc/nginx/nginx.conf.
+
+worker_processes 1;
+error_log stderr warn;
+pid /tmp/nginx.pid;
+
+events {
+  worker_connections 1024;
+}
+
+http {
+  include /etc/nginx/mime.types;
+  default_type application/octet-stream;
+  access_log off;
+  server_tokens off;
+  sendfile on;
+  tcp_nopush on;
+  keepalive_timeout 65;
+
+  client_body_temp_path /tmp/nginx-client;
+  proxy_temp_path /tmp/nginx-proxy;
+  fastcgi_temp_path /tmp/nginx-fastcgi;
+  uwsgi_temp_path /tmp/nginx-uwsgi;
+  scgi_temp_path /tmp/nginx-scgi;
+
+  gzip on;
+  gzip_types text/css application/javascript text/javascript application/json application/manifest+json image/svg+xml;
+
+  # Looked up per request (through a variable below), so Telly starts even if
+  # JioTV Go's container isn't up yet, and follows it if its address changes.
+  resolver __RESOLVER__ valid=30s ipv6=off;
+
+  # Proxies allowed to set X-Forwarded-* (TRUSTED_PROXIES).
+  geo $telly_trusted_proxy {
+    default 0;
+__TRUSTED__
+  }
+
+  # JioTV Go writes the stream URLs in playlist.m3u from the Host /
+  # X-Forwarded-Host and X-Forwarded-Proto it receives. Keep what a trusted
+  # proxy in front sent; otherwise the playlist would switch to http:// links.
+  map "$telly_trusted_proxy:$http_x_forwarded_proto" $telly_fwd_proto {
+    default $scheme;
+    "~^1:(?<p>.+)$" $p;
+  }
+  map "$telly_trusted_proxy:$http_x_forwarded_host" $telly_fwd_host {
+    default $http_host;
+    "~^1:(?<fh>.+)$" $fh;
+  }
+
+  server {
+    listen __PORT__;
+__LISTEN6__
+    root /srv/telly;
+
+    set $jiotv "__UPSTREAM__";
+
+    # ---- the Telly UI: the page, its service worker, and /app/*
+    location = / {
+      try_files /index.html =404;
+      add_header Cache-Control "no-cache";
+    }
+    location = /index.html {
+      add_header Cache-Control "no-cache";
+    }
+    location = /sw.js {
+      add_header Cache-Control "no-cache";
+    }
+    location /app/ {
+      add_header Cache-Control "no-cache";
+      location ~ \.webmanifest$ {
+        types { }
+        default_type application/manifest+json;
+        add_header Cache-Control "no-cache";
+      }
+    }
+
+    # ---- JioTV Go's original web UI
+    location = /classic {
+      proxy_pass $jiotv/;
+      include /etc/nginx/telly-proxy.conf;
+    }
+
+    # ---- everything else is JioTV Go, unchanged: /playlist.m3u, /epg.xml.gz,
+    # /channels, /live/*, /render.*, /epg/*, /catchup/*, /login/*, /drm …
+    location / {
+      proxy_pass $jiotv;
+      include /etc/nginx/telly-proxy.conf;
+    }
+  }
+}

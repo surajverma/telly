@@ -276,9 +276,11 @@ ui/app/js/modals.js      settings, OTP sign-in
 ui/app/css/app.css       styles
 ui/app/vendor/           hls.js 1.7.4, Shaka Player 5.3.7 (Apache-2.0)
 ui/app/js/version.js     app version (shown in Settings)
-Caddyfile, Dockerfile    the container
+Dockerfile, docker/      the container (nginx config template, proxy settings)
+docker-entrypoint.sh     builds the nginx config from the environment
 dev/serve.mjs            dev server: proxy to a real instance, or mock API
 tests/smoke.cjs          end-to-end smoke test (CI gate for the image)
+tests/container.sh       builds the image and checks it against the mock (CI)
 ```
 
 ## License

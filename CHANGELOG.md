@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Container:** nginx instead of Caddy. The image drops from about 50 MB to about 15 MB and uses a few MB of memory; it now runs as a non-root user. Same settings (`JIOTV_UPSTREAM`, `TELLY_PORT`, `TRUSTED_PROXIES`) and behaviour.
+- **Channel switching** no longer waits for a DRM player that's slow to shut down.
+- **Playback warnings** clear themselves once the picture moves, and can be dismissed.
+- **Language filter** is shown on the grid with a way to clear it; sidebar and guide show all channels.
+
 ## 1.0.0
 
 First release.
