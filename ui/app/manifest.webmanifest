@@ -1,0 +1,9 @@
+{
+  "name": "Telly",
+  "short_name": "Telly",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#14121c",
+  "theme_color": "#14121c",
+  "icons": [{ "src": "/app/img/logo.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

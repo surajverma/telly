@@ -1,0 +1,380 @@
+// Browse view: hero with the focused channel's programme and a live preview,
+// then a language filter and the channel grid.
+
+import { CATEGORIES, LANGUAGES, fetchEPG, nowNext, peekEPG, liveSource } from "../api.js";
+import { Engine } from "../engine.js";
+import { focusEl, focusFirst, rememberIn } from "../nav.js";
+import { store } from "../store.js";
+import { filterLabel } from "../sidebar.js";
+import { $, $$, debounce, fill, fmtDuration, fmtTime, h, initials, tileColors } from "../util.js";
+
+/** Channels for a sidebar filter, before the language filter. */
+function baseList(filter, query) {
+  const all = store.channels.filter((c) => !(store.settings.hidePremium && c.premium));
+  if (filter === "recent") return store.recent.map((id) => store.byId.get(id)).filter(Boolean);
+  if (filter === "fav") return store.favorites.map((id) => store.byId.get(id)).filter(Boolean);
+  if (filter === "hd") return all.filter((c) => c.hd);
+  if (filter.startsWith("cat-")) return all.filter((c) => String(c.category) === filter.slice(4));
+  if (filter === "search") {
+    const q = (query || "").trim().toLowerCase();
+    if (!q) return [];
+    const num = Number(q);
+    return all.filter((c) => c.name.toLowerCase().includes(q) || (Number.isInteger(num) && c.number === num));
+  }
+  return all;
+}
+
+const EMPTY = {
+  fav: "No favourites yet. Focus a channel and press F (yellow) to add it.",
+  recent: "Nothing watched yet. Channels you play show up here.",
+  search: "Type a channel name or number.",
+};
+
+export function createBrowse(container, { filter = "all", onPlay, initialFocusId } = {}) {
+  let query = "";
+  let list = [];
+  let heroChannel = null;
+  const previewEngine = { engine: null, channelId: null };
+
+  // ------------------------------------------------------------ layout
+  const hero = h(
+    "section",
+    { class: "hero" },
+    h(
+      "div",
+      { class: "hero-info" },
+      h("div", { class: "eyebrow" }),
+      h("h1", { class: "hero-title" }),
+      h("div", { class: "hero-show" }),
+      h("div", { class: "progress" }, h("div", { class: "progress-fill" })),
+      h("div", { class: "hero-time" }),
+      h("div", { class: "hero-next" }),
+      h("p", { class: "hero-desc" }),
+    ),
+    h(
+      "div",
+      { class: "hero-preview" },
+      h("img", { class: "preview-logo", alt: "" }),
+      h("video", { class: "preview-video", muted: true, playsinline: true }),
+    ),
+    h("div", { class: "clock" }),
+  );
+
+  const searchInput = h("input", {
+    class: "search-input focusable",
+    type: "search",
+    placeholder: "Search channels…",
+    autocomplete: "off",
+    spellcheck: "false",
+    "aria-label": "Search channels",
+  });
+  const title = h("h2", { class: "rail-title" });
+  const chips = h("div", { class: "chips", "data-nav-group": "chips", role: "toolbar", "aria-label": "Languages" });
+  const grid = h("div", { class: "grid", "data-nav-group": "grid", "data-nav-remember": "" });
+  const empty = h("p", { class: "empty", hidden: true });
+  const rail = h(
+    "section",
+    { class: "rail" },
+    h("div", { class: "rail-head" }, title, filter === "search" ? searchInput : null),
+    chips,
+    grid,
+    empty,
+  );
+  fill(container, hero, rail);
+  container.className = "view view-browse";
+
+  // ------------------------------------------------------------ clock
+  const clock = $(".clock", hero);
+  const tick = () => (clock.textContent = fmtTime(Date.now()));
+  tick();
+  const clockTimer = setInterval(tick, 10_000);
+
+  // ------------------------------------------------------------ EPG on cards
+  const io = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        io.unobserve(entry.target);
+        const id = entry.target.dataset.id;
+        fetchEPG(id).then(() => updateCardNow(entry.target));
+      }
+    },
+    { root: rail, rootMargin: "400px 0px" },
+  );
+
+  function updateCardNow(card) {
+    const { now } = nowNext(peekEPG(card.dataset.id));
+    const el = $(".card-now", card);
+    if (el) el.textContent = now ? now.title : "";
+  }
+
+  // Programmes end; refresh what the visible cards say once a minute.
+  const nowTimer = setInterval(() => {
+    for (const card of $$(".card", grid)) if (peekEPG(card.dataset.id)) updateCardNow(card);
+    if (heroChannel) renderHero(heroChannel, false);
+  }, 60_000);
+
+  // ------------------------------------------------------------ cards
+  function card(c) {
+    const fav = store.isFavorite(c.id);
+    const el = h(
+      "button",
+      {
+        class: "card focusable",
+        type: "button",
+        dataset: { id: c.id },
+        "aria-label": `${c.number} ${c.name}`,
+        onclick: () =>
+          onPlay(
+            c,
+            list.map((x) => x.id),
+          ),
+        onmouseenter: (e) => focusEl(e.currentTarget, { scroll: false }),
+      },
+      h(
+        "div",
+        { class: "tile", style: tileColors(c.id + c.name) },
+        h("span", { class: "num" }, c.number),
+        c.hd ? h("span", { class: "badge-hd" }, "HD") : null,
+        fav ? h("span", { class: "badge-fav", "aria-label": "Favourite" }, "★") : null,
+        c.logo
+          ? h("img", {
+              class: "tile-logo",
+              src: c.logo,
+              alt: "",
+              loading: "lazy",
+              decoding: "async",
+              onerror: (e) => e.currentTarget.replaceWith(h("span", { class: "tile-fallback" }, initials(c.name))),
+            })
+          : h("span", { class: "tile-fallback" }, initials(c.name)),
+        h("span", { class: "live" }, "LIVE"),
+      ),
+      h("div", { class: "card-name" }, c.name),
+      h("div", { class: "card-now" }),
+    );
+    el._scrollIntoView = () => el.scrollIntoView({ block: "nearest", inline: "nearest" });
+    return el;
+  }
+
+  function renderChips(base) {
+    const counts = new Map();
+    for (const c of base) counts.set(c.language, (counts.get(c.language) || 0) + 1);
+    const selected = store.settings.languages;
+    const chip = (label, count, active, onClick) =>
+      h(
+        "button",
+        {
+          class: `chip focusable${active ? " active" : ""}`,
+          type: "button",
+          "aria-pressed": String(active),
+          onclick: onClick,
+        },
+        label,
+        count !== undefined ? h("span", { class: "chip-count" }, count) : null,
+      );
+    const langs = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+    fill(
+      chips,
+      chip("All languages", undefined, selected.length === 0, () => setLanguages([])),
+      langs.map(([id, n]) =>
+        chip(LANGUAGES[id] || "Other", n, selected.includes(id), () =>
+          setLanguages(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]),
+        ),
+      ),
+    );
+    chips.hidden = langs.length < 2 && selected.length === 0;
+  }
+
+  function setLanguages(langs) {
+    const focusedIndex = $$(".chip", chips).indexOf(document.activeElement);
+    store.setSetting("languages", langs); // the store listener re-renders
+    const again = $$(".chip", chips)[focusedIndex];
+    if (again) focusEl(again, { scroll: false });
+  }
+
+  function render() {
+    const base = baseList(filter, query);
+    const langs = store.settings.languages;
+    // Library lists (favourites, recent) ignore the language filter.
+    const applyLang = !["fav", "recent"].includes(filter);
+    list = applyLang && langs.length ? base.filter((c) => langs.includes(c.language)) : base;
+
+    fill(title, filterLabel(filter), " ", h("span", { class: "rail-count" }, list.length));
+    if (applyLang && filter !== "search") renderChips(base);
+    else chips.hidden = true;
+
+    io.disconnect();
+    const frag = document.createDocumentFragment();
+    for (const c of list) frag.append(card(c));
+    fill(grid, frag);
+    for (const el of grid.children) {
+      if (peekEPG(el.dataset.id)) updateCardNow(el);
+      else io.observe(el);
+    }
+
+    empty.hidden = list.length > 0;
+    empty.textContent = list.length ? "" : EMPTY[filter] || "No channels match these filters.";
+    if (!heroChannel && list.length) renderHero(list[0], false);
+    if (!list.length && !heroChannel) renderHeroEmpty();
+  }
+
+  // ------------------------------------------------------------ hero
+  function renderHeroEmpty() {
+    $(".eyebrow", hero).textContent = "";
+    $(".hero-title", hero).textContent = filterLabel(filter);
+    $(".hero-show", hero).textContent = "";
+    $(".hero-time", hero).textContent = "";
+    $(".hero-next", hero).textContent = "";
+    $(".hero-desc", hero).textContent = "";
+    $(".progress", hero).hidden = true;
+  }
+
+  function renderHero(c, schedulePreview = true) {
+    heroChannel = c;
+    const cat = CATEGORIES[c.category] || "";
+    $(".eyebrow", hero).textContent = `Channel ${c.number}${cat ? ` · ${cat}` : ""}${c.hd ? " · HD" : ""}`;
+    $(".hero-title", hero).textContent = c.name;
+    const logo = $(".preview-logo", hero);
+    if (c.logo) logo.src = c.logo;
+    else logo.removeAttribute("src");
+    $(".hero-preview", hero).setAttribute(
+      "style",
+      Object.entries(tileColors(c.id + c.name))
+        .map(([k, v]) => `${k}:${v}`)
+        .join(";"),
+    );
+
+    const epg = peekEPG(c.id);
+    if (epg) fillHeroEPG(epg);
+    else {
+      fillHeroEPG(null);
+      fetchEPG(c.id, 0, { priority: true }).then((data) => heroChannel === c && fillHeroEPG(data));
+    }
+    if (schedulePreview) queuePreview(c);
+  }
+
+  function fillHeroEPG(epg) {
+    const { now, next } = nowNext(epg);
+    const show = $(".hero-show", hero);
+    const time = $(".hero-time", hero);
+    const nextEl = $(".hero-next", hero);
+    const desc = $(".hero-desc", hero);
+    const bar = $(".progress", hero);
+    if (!now) {
+      show.textContent = epg ? "No programme information" : "Loading programme…";
+      time.textContent = "";
+      desc.textContent = "";
+      bar.hidden = true;
+    } else {
+      const t = Date.now();
+      show.textContent = now.title;
+      time.textContent = `${fmtTime(now.start)} – ${fmtTime(now.end)} · ${fmtDuration(now.end - t)} left`;
+      desc.textContent = now.description;
+      bar.hidden = false;
+      $(".progress-fill", bar).style.width = `${Math.min(100, ((t - now.start) / (now.end - now.start)) * 100)}%`;
+    }
+    nextEl.textContent = next ? `Up next ${fmtTime(next.start)} ${next.title}` : "";
+  }
+
+  // ------------------------------------------------------------ preview
+  const previewVideo = $(".preview-video", hero);
+  const queuePreview = debounce((c) => startPreview(c), 1200);
+
+  function startPreview(c) {
+    if (!store.settings.preview || document.hidden || document.body.classList.contains("playing")) return;
+    // DRM channels need a licence round-trip each time; keep previews cheap.
+    if (c.drm) return stopPreview();
+    if (previewEngine.channelId === c.id) return;
+    previewEngine.engine ||= new Engine(previewVideo);
+    previewEngine.channelId = c.id;
+    hero.classList.remove("previewing");
+    previewEngine.engine.play(liveSource(c, "low"), { muted: true, onError: () => stopPreview() });
+  }
+
+  function stopPreview() {
+    queuePreview.cancel();
+    previewEngine.channelId = null;
+    hero.classList.remove("previewing");
+    if (previewEngine.engine) previewEngine.engine.stop();
+  }
+
+  previewVideo.addEventListener("playing", () => hero.classList.add("previewing"));
+  const onVisibility = () => (document.hidden ? stopPreview() : heroChannel && queuePreview(heroChannel));
+  document.addEventListener("visibilitychange", onVisibility);
+
+  // ------------------------------------------------------------ events
+  grid.addEventListener("focusin", (e) => {
+    const el = e.target.closest(".card");
+    if (!el) return;
+    const c = store.byId.get(el.dataset.id);
+    if (c && c !== heroChannel) renderHero(c);
+  });
+
+  searchInput.addEventListener(
+    "input",
+    debounce(() => {
+      query = searchInput.value;
+      render();
+    }, 120),
+  );
+  searchInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      const first = $(".card", grid);
+      if (first) focusEl(first);
+    }
+  });
+
+  const unsubscribe = store.on((what) => {
+    if (
+      what === "favorites" ||
+      what === "settings" ||
+      what === "channels" ||
+      (what === "recent" && filter === "recent")
+    ) {
+      const focusedId = document.activeElement && document.activeElement.closest?.(".card")?.dataset.id;
+      render();
+      if (focusedId) {
+        const again = $(`.card[data-id="${CSS.escape(focusedId)}"]`, grid);
+        if (again) focusEl(again, { scroll: false });
+      }
+    }
+  });
+
+  render();
+
+  return {
+    focusDefault() {
+      if (filter === "search") return focusEl(searchInput);
+      const preferred = initialFocusId && $(`.card[data-id="${CSS.escape(initialFocusId)}"]`, grid);
+      if (preferred) {
+        focusEl(preferred);
+        preferred.scrollIntoView({ block: "center" });
+        return;
+      }
+      const first = $(".card", grid);
+      if (first) {
+        rememberIn("grid", first);
+        focusEl(first);
+      } else focusFirst(document.getElementById("sidebar"), $(".nav-item.active"));
+    },
+    /** Channel the user is pointing at, for the Favorite key. */
+    focusedChannel() {
+      const el = document.activeElement && document.activeElement.closest?.(".card");
+      return el ? store.byId.get(el.dataset.id) : heroChannel;
+    },
+    pause: stopPreview,
+    resume() {
+      if (heroChannel) queuePreview(heroChannel);
+    },
+    destroy() {
+      stopPreview();
+      clearInterval(clockTimer);
+      clearInterval(nowTimer);
+      io.disconnect();
+      unsubscribe();
+      document.removeEventListener("visibilitychange", onVisibility);
+    },
+  };
+}
+

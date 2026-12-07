@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#14121c">
+  <title>Telly</title>
+  <link rel="icon" href="/app/img/logo.svg" type="image/svg+xml">
+  <link rel="manifest" href="/app/manifest.webmanifest">
+  <link rel="stylesheet" href="/app/css/app.css">
+</head>
+<body>
+  <div id="app" class="app">
+    <aside id="sidebar" class="sidebar" data-nav-group="sidebar" data-nav-remember data-nav-exit-right="grid guide"></aside>
+    <main id="view" class="view"></main>
+  </div>
+  <div id="player-root"></div>
+  <div id="modal-root"></div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="/app/js/main.js"></script>
+</body>
+</html>

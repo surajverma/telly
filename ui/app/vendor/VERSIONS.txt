@@ -1,0 +1,2 @@
+hls.js 1.7.4 (Apache-2.0)
+shaka-player 5.3.7, dash build (Apache-2.0)

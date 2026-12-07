@@ -1,0 +1,335 @@
+// App shell: routing, global keys, startup.
+//
+// Routes (hash-based so the reverse proxy only needs to serve one page):
+//   #/browse/<filter>   all | recent | fav | hd | search | cat-<id>
+//   #/guide
+//   #/play/<id>[?start=&end=&srno=&title=]   (catch-up when start/end given)
+
+import { fetchChannels, fetchLoginStatus } from "./api.js";
+import { focusEl, focusFirst, handleArrow } from "./nav.js";
+import { closeModal, isModalOpen, openLogin, openSettings } from "./modals.js";
+import { createPlayer } from "./player.js";
+import { renderSidebar } from "./sidebar.js";
+import { store } from "./store.js";
+import { $, fill, h, toast } from "./util.js";
+import { createBrowse } from "./views/browse.js";
+import { createGuide } from "./views/guide.js";
+
+const sidebarEl = document.getElementById("sidebar");
+const viewEl = document.getElementById("view");
+
+let view = null; // current browse/guide controller
+let viewKey = ""; // "browse/all", "guide" …
+let guideState = {};
+let lastViewHash = "#/browse/all";
+let pendingPlay = null; // { ids, programme } handed from a view to the player
+let pushedPlay = false; // whether the player route was pushed by us (so Back = history.back)
+let ready = false;
+
+const player = createPlayer(document.getElementById("player-root"), { onExit: exitPlayer });
+
+// ---------------------------------------------------------------- routing
+
+function parseRoute(hash = location.hash) {
+  const raw = hash.replace(/^#\/?/, "");
+  const [path, query = ""] = raw.split("?");
+  const parts = path.split("/").filter(Boolean);
+  const params = new URLSearchParams(query);
+  if (parts[0] === "play" && parts[1]) return { name: "play", id: decodeURIComponent(parts[1]), params };
+  if (parts[0] === "guide") return { name: "guide" };
+  return { name: "browse", filter: parts[1] || "all" };
+}
+
+function sidebarActions() {
+  return {
+    settings: () => openSettings({ onReload: reload }),
+    favorites: () => (location.hash = "#/browse/fav"),
+    toggleFavorite: () => toggleFocusedFavorite(),
+    reload: () => reload(),
+  };
+}
+
+function renderNav(activeKey) {
+  renderSidebar(sidebarEl, activeKey, sidebarActions());
+}
+
+function activeKeyFor(route) {
+  if (route.name === "guide") return "guide";
+  if (route.name === "browse") return route.filter;
+  return "";
+}
+
+async function route() {
+  if (!ready) return;
+  const r = parseRoute();
+
+  if (r.name === "play") {
+    const c = store.byId.get(r.id);
+    if (!c) {
+      toast("Channel not found");
+      location.replace(lastViewHash);
+      return;
+    }
+    if (!view) showView(parseRoute(lastViewHash), { focus: false });
+    view?.pause();
+    let programme = pendingPlay?.programme || null;
+    if (!programme && r.params.get("start") && r.params.get("end")) {
+      programme = {
+        start: Number(r.params.get("start")),
+        end: Number(r.params.get("end")),
+        srno: r.params.get("srno") || "",
+        title: r.params.get("title") || "Catch-up",
+      };
+    }
+    player.open(c, { ids: pendingPlay?.ids || [], programme });
+    pendingPlay = null;
+    return;
+  }
+
+  const returningFromPlayer = player.isOpen;
+  const lastChannel = player.channel;
+  if (player.isOpen) await player.close();
+  lastViewHash = location.hash || "#/browse/all";
+  pushedPlay = false;
+
+  const key = r.name === "guide" ? "guide" : `browse/${r.filter}`;
+  if (key === viewKey && view) {
+    view.resume();
+    if (returningFromPlayer) restoreFocusAfterPlayer(lastChannel);
+    return;
+  }
+  showView(r, { focus: true, focusId: returningFromPlayer ? lastChannel?.id : undefined });
+}
+
+function showView(r, { focus, focusId } = {}) {
+  if (view) {
+    if (viewKey === "guide") guideState = view.state();
+    view.destroy();
+  }
+  viewKey = r.name === "guide" ? "guide" : `browse/${r.filter}`;
+  renderNav(activeKeyFor(r));
+  if (r.name === "guide") {
+    view = createGuide(viewEl, {
+      state: guideState,
+      onPlay: (c) =>
+        play(
+          c,
+          store.visible().map((x) => x.id),
+        ),
+      onCatchup: (c, p) => play(c, [], p),
+    });
+  } else {
+    view = createBrowse(viewEl, { filter: r.filter, onPlay: play, initialFocusId: focusId });
+  }
+  if (focus) view.focusDefault();
+}
+
+function restoreFocusAfterPlayer(channel) {
+  const card = channel && $(`.card[data-id="${CSS.escape(channel.id)}"]`, viewEl);
+  if (card) focusEl(card);
+  else view?.focusDefault();
+}
+
+function play(channel, ids = [], programme = null) {
+  pendingPlay = { ids, programme };
+  pushedPlay = true;
+  let hash = `#/play/${encodeURIComponent(channel.id)}`;
+  if (programme) {
+    const p = new URLSearchParams({ start: programme.start, end: programme.end, title: programme.title });
+    if (programme.srno) p.set("srno", programme.srno);
+    hash += `?${p}`;
+  }
+  location.hash = hash;
+}
+
+function exitPlayer() {
+  if (pushedPlay) history.back();
+  else location.replace(lastViewHash);
+}
+
+// ---------------------------------------------------------------- actions
+
+function toggleFocusedFavorite() {
+  const c = player.isOpen ? player.channel : view?.focusedChannel();
+  if (!c) return;
+  const added = store.toggleFavorite(c.id);
+  toast(added ? `Added ${c.name} to Favorites` : `Removed ${c.name} from Favorites`);
+}
+
+async function reload() {
+  toast("Reloading channels…");
+  try {
+    store.setChannels(await fetchChannels());
+    renderNav(activeKeyFor(parseRoute()));
+    toast(`Loaded ${store.channels.length} channels`);
+  } catch (err) {
+    toast(`Couldn't reload: ${err.message}`, 4000);
+  }
+}
+
+// Sidebar counts follow favourites / recent / filters.
+store.on((what) => {
+  if (!ready) return;
+  if (["favorites", "recent", "settings", "channels"].includes(what)) {
+    const focusedKey = document.activeElement?.closest?.(".nav-item")?.dataset.key;
+    renderNav(activeKeyFor(player.isOpen ? parseRoute(lastViewHash) : parseRoute()));
+    if (focusedKey) {
+      const again = $(`.nav-item[data-key="${focusedKey}"]`, sidebarEl);
+      if (again) focusEl(again, { scroll: false });
+    }
+  }
+});
+
+// ---------------------------------------------------------------- keys
+
+// Samsung/LG remote key codes for browsers that don't fill in `key`.
+const KEYCODES = {
+  403: "ColorF0Red",
+  404: "ColorF1Green",
+  405: "ColorF2Yellow",
+  406: "ColorF3Blue",
+  10009: "GoBack",
+  461: "GoBack",
+  427: "ChannelUp",
+  428: "ChannelDown",
+};
+
+let digits = "";
+let digitTimer;
+
+function isBack(key, e) {
+  if (key === "Escape" || key === "GoBack" || key === "BrowserBack") return true;
+  if (key === "Backspace") {
+    const t = e.target;
+    return !(t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA"));
+  }
+  return false;
+}
+
+function handleBack() {
+  if (isModalOpen()) return closeModal();
+  if (player.isOpen) return exitPlayer();
+  const inSidebar = sidebarEl.contains(document.activeElement);
+  if (!inSidebar) {
+    focusFirst(sidebarEl, $(".nav-item.active", sidebarEl));
+    return true;
+  }
+  return false;
+}
+
+document.addEventListener("keydown", (e) => {
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
+  const key = KEYCODES[e.keyCode] || e.key;
+  const typing = e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA");
+
+  if (isBack(key, e)) {
+    if (typing && key === "Escape" && e.target.value) return; // let Esc clear the search box
+    if (handleBack() !== false) e.preventDefault();
+    return;
+  }
+
+  if (!isModalOpen() && player.isOpen && !typing) {
+    const fake = { key, target: e.target };
+    if (player.onKey(fake)) {
+      e.preventDefault();
+      return;
+    }
+  }
+
+  if (handleArrow(e)) return;
+  if (typing || isModalOpen()) return;
+
+  switch (key) {
+    case "s":
+    case "S":
+    case "ColorF0Red":
+      e.preventDefault();
+      openSettings({ onReload: reload });
+      return;
+    case "v":
+    case "V":
+    case "ColorF1Green":
+      location.hash = "#/browse/fav";
+      return;
+    case "f":
+    case "F":
+    case "ColorF2Yellow":
+      toggleFocusedFavorite();
+      return;
+    case "r":
+    case "R":
+    case "ColorF3Blue":
+      reload();
+      return;
+    case "/":
+      e.preventDefault();
+      location.hash = "#/browse/search";
+      return;
+    case "g":
+    case "G":
+    case "Guide":
+      location.hash = "#/guide";
+      return;
+  }
+
+  if (/^[0-9]$/.test(key) && !player.isOpen) {
+    digits = (digits + key).slice(-4);
+    toast(`Channel ${digits}…`, 1400);
+    clearTimeout(digitTimer);
+    digitTimer = setTimeout(() => {
+      const c = store.byNumber.get(Number(digits));
+      digits = "";
+      if (c) play(c);
+      else toast("No channel with that number");
+    }, 1300);
+  }
+});
+
+window.addEventListener("hashchange", route);
+
+// ---------------------------------------------------------------- startup
+
+function splash(text, retry) {
+  fill(
+    viewEl,
+    h(
+      "div",
+      { class: "splash" },
+      h("img", { src: "/app/img/logo.svg", alt: "" }),
+      h("p", null, text),
+      retry ? h("button", { class: "btn focusable", type: "button", onclick: retry }, "Try again") : null,
+    ),
+  );
+  const btn = $(".splash .btn", viewEl);
+  if (btn) btn.focus();
+}
+
+async function boot() {
+  renderSidebar(sidebarEl, "", sidebarActions());
+  splash("Loading channels…");
+  try {
+    store.setChannels(await fetchChannels());
+  } catch (err) {
+    splash(`Couldn't reach JioTV Go (${err.message}). Is the server running?`, boot);
+    return;
+  }
+  ready = true;
+  if (!location.hash) history.replaceState(null, "", "#/browse/all");
+  const r = parseRoute();
+  if (r.name === "play") {
+    // Opened straight on a channel: build the browse view underneath.
+    lastViewHash = "#/browse/all";
+    showView({ name: "browse", filter: "all" }, { focus: false });
+  }
+  route();
+
+  store.loggedIn = await fetchLoginStatus();
+  if (store.loggedIn === false && !sessionStorage.getItem("telly.loginPrompted")) {
+    sessionStorage.setItem("telly.loginPrompted", "1");
+    openLogin();
+  }
+}
+
+store.on((what) => what === "login" && reload());
+
+boot();

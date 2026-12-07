@@ -1,0 +1,15 @@
+# Telly: run next to an existing JioTV Go.
+#
+#   cp .env.example .env     # then set JIOTV_UPSTREAM
+#   docker compose up -d     # UI on http://<host>:8080
+#
+# Then point your HTTPS reverse proxy at this port instead of at JioTV Go.
+
+services:
+  telly:
+    image: ghcr.io/surajverma/telly:latest
+    container_name: telly
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "${TELLY_PORT:-8080}:8080"
