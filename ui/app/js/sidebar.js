@@ -19,7 +19,8 @@ const ICONS = {
 };
 
 export function filterCounts() {
-  const visible = store.visible();
+  // Real totals: the language filter is shown (and cleared) on the grid itself.
+  const visible = store.available();
   const counts = {
     all: visible.length,
     recent: store.recent.filter((id) => store.byId.has(id)).length,

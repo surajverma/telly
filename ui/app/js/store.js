@@ -97,11 +97,18 @@ export const store = {
     this.emit("settings");
   },
 
-  /** Channels after the global filters (subscription + language). */
+  /** Channels the user can watch: everything minus hidden subscription channels. */
+  available(list = this.channels) {
+    return list.filter((c) => !(this.settings.hidePremium && c.premium));
+  },
+
+  /**
+   * Available channels after the language filter. The filter belongs to the
+   * channel grid, where it is always shown with a way to clear it; counts in
+   * the sidebar and the TV guide use available() so nothing looks missing.
+   */
   visible(list = this.channels) {
     const langs = this.settings.languages;
-    return list.filter(
-      (c) => !(this.settings.hidePremium && c.premium) && (!langs.length || langs.includes(c.language)),
-    );
+    return this.available(list).filter((c) => !langs.length || langs.includes(c.language));
   },
 };

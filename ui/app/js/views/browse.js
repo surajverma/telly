@@ -31,6 +31,13 @@ const EMPTY = {
   search: "Type a channel name or number in the search box.",
 };
 
+const fmtCount = (n) => n.toLocaleString("en-IN");
+
+export function languageSummary(langs) {
+  const names = langs.map((id) => LANGUAGES[id] || "Other");
+  return names.length <= 2 ? names.join(", ") : `${names.length} languages`;
+}
+
 export function createBrowse(container, { filter = "all", onPlay, initialFocusId } = {}) {
   let list = [];
   let heroChannel = null;
@@ -61,6 +68,16 @@ export function createBrowse(container, { filter = "all", onPlay, initialFocusId
   );
 
   const title = h("h2", { class: "rail-title" });
+  const clearLangs = h(
+    "button",
+    {
+      class: "btn btn-ghost btn-small focusable",
+      type: "button",
+      hidden: true,
+      onclick: () => setLanguages([]),
+    },
+    "✕ Show all languages",
+  );
   // Phone layout: library and categories as a chip row (no sidebar there).
   const filters = h("nav", {
     class: "chips filter-chips",
@@ -76,7 +93,7 @@ export function createBrowse(container, { filter = "all", onPlay, initialFocusId
     { class: "rail" },
     // The app's one search box sits here on phones (the sidebar holds it otherwise).
     filter === "search" && isCompact() ? h("div", { class: "rail-search" }, searchBox()) : null,
-    h("div", { class: "rail-head" }, title),
+    h("div", { class: "rail-head" }, title, clearLangs),
     filters,
     chips,
     grid,
@@ -221,11 +238,26 @@ export function createBrowse(container, { filter = "all", onPlay, initialFocusId
     const base = baseList(filter, query);
     const langs = store.settings.languages;
     // Library lists (favourites, recent) ignore the language filter.
-    const applyLang = !["fav", "recent"].includes(filter);
+    // Library lists and search ignore the language filter: searching by name
+    // should find every channel.
+    const applyLang = !["fav", "recent", "search"].includes(filter);
     list = applyLang && langs.length ? base.filter((c) => langs.includes(c.language)) : base;
 
     const label = filter === "search" && query.trim() ? `Results for “${query.trim()}”` : filterLabel(filter);
-    fill(title, label, " ", h("span", { class: "rail-count" }, list.length));
+    if (applyLang && langs.length) {
+      // Make an active language filter impossible to miss, and easy to clear.
+      fill(
+        title,
+        label,
+        h("span", { class: "rail-filter" }, ` · ${languageSummary(langs)}`),
+        " ",
+        h("span", { class: "rail-count" }, `${fmtCount(list.length)} of ${fmtCount(base.length)}`),
+      );
+      clearLangs.hidden = false;
+    } else {
+      fill(title, label, " ", h("span", { class: "rail-count" }, fmtCount(list.length)));
+      clearLangs.hidden = true;
+    }
     renderFilters();
     if (applyLang && filter !== "search") renderChips(base);
     else chips.hidden = true;

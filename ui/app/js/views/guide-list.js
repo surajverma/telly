@@ -105,7 +105,7 @@ export function createGuideList(container, { onPlay, onCatchup, state = {} }) {
   }
 
   function renderList() {
-    const channels = store.visible().filter((c) => !category || c.category === category);
+    const channels = store.available().filter((c) => !category || c.category === category);
     io.disconnect();
     const frag = document.createDocumentFragment();
     for (const c of channels) frag.append(row(c));

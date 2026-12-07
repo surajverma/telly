@@ -14,7 +14,7 @@ import { registerServiceWorker } from "./pwa.js";
 import { clearSearch, focusSearch, renderAppbar, renderSidebar, renderTabbar } from "./sidebar.js";
 import { store } from "./store.js";
 import { $, fill, h, toast } from "./util.js";
-import { createBrowse } from "./views/browse.js";
+import { createBrowse, languageSummary } from "./views/browse.js";
 import { createGuide } from "./views/guide.js";
 import { createGuideList } from "./views/guide-list.js";
 
@@ -145,7 +145,7 @@ function showView(r, { focus, focusId } = {}) {
       onPlay: (c) =>
         play(
           c,
-          store.visible().map((x) => x.id),
+          store.available().map((x) => x.id),
         ),
       onCatchup: (c, p) => play(c, [], p),
     });
@@ -249,7 +249,16 @@ async function reload() {
   try {
     store.setChannels(await fetchChannels());
     renderNav(activeKeyFor(parseRoute()));
-    toast(`Loaded ${store.channels.length} channels`);
+    // Same number as the sidebar's "All Channels" (subscription-only channels
+    // are left out when they're hidden).
+    const total = store.available().length.toLocaleString("en-IN");
+    const langs = store.settings.languages;
+    toast(
+      langs.length
+        ? `Loaded ${total} channels · showing ${store.visible().length.toLocaleString("en-IN")} (${languageSummary(langs)})`
+        : `Loaded ${total} channels`,
+      langs.length ? 4000 : 2600,
+    );
   } catch (err) {
     toast(`Couldn't reload: ${bootError(err)}`, 5000);
   }

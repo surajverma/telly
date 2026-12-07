@@ -2343,3 +2343,14 @@ body.watching .gl-player-slot {
   color: var(--faint);
   white-space: nowrap;
 }
+
+/* Active language filter, shown on the grid title. */
+.rail-filter {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.btn-small {
+  padding: 0.45rem 0.9rem;
+  font-size: 0.95rem;
+}

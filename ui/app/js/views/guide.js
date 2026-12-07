@@ -174,7 +174,7 @@ export function createGuide(container, { onPlay, onCatchup, state = {} }) {
   }
 
   function renderGrid() {
-    channels = store.visible().filter((c) => !category || c.category === category);
+    channels = store.available().filter((c) => !category || c.category === category);
     renderTimeline();
     io.disconnect();
     const frag = document.createDocumentFragment();
