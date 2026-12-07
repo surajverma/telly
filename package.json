@@ -1,0 +1,14 @@
+{
+  "name": "telly",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A TV-style web front end for JioTV Go",
+  "license": "MIT",
+  "scripts": {
+    "dev": "node dev/serve.mjs",
+    "test": "node tests/smoke.cjs"
+  },
+  "devDependencies": {
+    "playwright": "1.63.0"
+  }
+}

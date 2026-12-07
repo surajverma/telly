@@ -150,6 +150,7 @@ The UI and JioTV Go **must share an origin**. JioTV Go sends no CORS headers on 
   - Hide subscription-only channels.
   - Live preview on/off, and inline or full-screen playback.
   - Resume the last channel when Telly opens (off by default).
+  - Export and import favourites as a file, to move them between devices.
   - Reload channels, and a link to the classic UI.
 - **Phones and tablets.**
   - Bottom tab bar (Home, Guide, Search, Favorites, Settings), category chips, and a player pinned at the top while you scroll.
@@ -205,6 +206,28 @@ The test video needs ffmpeg. The mock OTP is `123456`.
 
 `dev/serve.mjs` routes like the container: it serves `ui/` and proxies (or mocks) everything else.
 
+Run the smoke test (starts the mock server and drives Telly in headless Chromium; needs ffmpeg):
+
+```bash
+npm ci
+```
+
+```bash
+npx playwright install chromium
+```
+
+```bash
+npm test
+```
+
+CI runs the same test on every push and pull request, and only publishes an image when it passes.
+
+### Releasing
+
+1. Bump the version in `ui/app/js/version.js` and `package.json`, and add a `CHANGELOG.md` entry.
+2. Commit, then tag and push the tag (`git tag v1.1.0`, then `git push origin v1.1.0`).
+3. CI checks that the tag matches the version, then publishes `ghcr.io/surajverma/telly:1.1.0` and `:1.1`.
+
 To build the image locally:
 
 ```bash
@@ -252,8 +275,10 @@ ui/app/js/views/         browse grid, TV guide (timeline; list on phones)
 ui/app/js/modals.js      settings, OTP sign-in
 ui/app/css/app.css       styles
 ui/app/vendor/           hls.js 1.7.4, Shaka Player 5.3.7 (Apache-2.0)
+ui/app/js/version.js     app version (shown in Settings)
 Caddyfile, Dockerfile    the container
 dev/serve.mjs            dev server: proxy to a real instance, or mock API
+tests/smoke.cjs          end-to-end smoke test (CI gate for the image)
 ```
 
 ## License

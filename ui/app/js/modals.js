@@ -6,6 +6,7 @@ import { focusEl, focusFirst, popScope, pushScope } from "./nav.js";
 import { install, installMode } from "./pwa.js";
 import { store } from "./store.js";
 import { $, fill, h, toast } from "./util.js";
+import { VERSION } from "./version.js";
 
 const root = () => document.getElementById("modal-root");
 let current = null;
@@ -175,6 +176,16 @@ export function openSettings({ onReload }) {
       ),
     ),
     row(
+      "Favourites",
+      "Save your favourites to a file, or load them on another device or browser.",
+      h(
+        "div",
+        { class: "set-actions" },
+        h("button", { class: "btn btn-ghost focusable", type: "button", onclick: exportFavorites }, "Export"),
+        h("button", { class: "btn btn-ghost focusable", type: "button", onclick: importFavorites }, "Import"),
+      ),
+    ),
+    row(
       "Classic interface",
       "The original JioTV Go web UI.",
       h("a", { class: "btn btn-ghost focusable", href: "/classic", target: "_blank", rel: "noopener" }, "Open"),
@@ -187,10 +198,73 @@ export function openSettings({ onReload }) {
         : "Keys: arrows move · Enter selects · Back/Esc returns · S settings · V favourites · F favourite · R reload · / search · G guide · M mute · digits jump to a channel. ",
       "Streams, EPG and sign-in come from ",
       h("a", { href: "https://github.com/jiotv-go/jiotv_go", target: "_blank", rel: "noopener" }, "JioTV Go"),
-      " (CC BY 4.0). This is an alternative interface on top of it.",
+      " (CC BY 4.0). This is an alternative interface on top of it. ",
+      h("span", { class: "set-version" }, `Telly ${VERSION}`),
     ),
   );
   openModal("Settings", body, { wide: true, initialFocus: quality });
+}
+
+// ---------------------------------------------------------------- favourites file
+
+const FAV_FORMAT = "telly-favorites";
+
+function exportFavorites() {
+  const favorites = store.favorites
+    .map((id) => store.byId.get(id))
+    .filter(Boolean)
+    .map((c) => ({ id: c.id, name: c.name }));
+  if (!favorites.length) return toast("No favourites to export yet");
+  const data = { format: FAV_FORMAT, version: 1, app: `Telly ${VERSION}`, exported: new Date().toISOString(), favorites };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+  const a = h("a", { href: url, download: "telly-favorites.json" });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  toast(`Exported ${favorites.length} favourite${favorites.length === 1 ? "" : "s"}`);
+}
+
+/** Merge favourites from a file. Exported for tests. */
+export function mergeFavorites(data) {
+  if (!data || data.format !== FAV_FORMAT || !Array.isArray(data.favorites)) throw new Error("not a Telly favourites file");
+  const byName = new Map(store.channels.map((c) => [c.name.toLowerCase(), c]));
+  let added = 0;
+  let missing = 0;
+  const merged = [...store.favorites];
+  for (const f of data.favorites) {
+    // Match by id; fall back to the name in case ids changed.
+    const c = store.byId.get(String(f.id)) || byName.get(String(f.name || "").toLowerCase());
+    if (!c) missing++;
+    else if (!merged.includes(c.id)) {
+      merged.push(c.id);
+      added++;
+    }
+  }
+  store.favorites.splice(0, store.favorites.length, ...merged);
+  store.persist();
+  store.emit("favorites");
+  return { added, missing };
+}
+
+function importFavorites() {
+  const input = h("input", { type: "file", accept: ".json,application/json", hidden: true });
+  input.addEventListener("change", async () => {
+    const file = input.files && input.files[0];
+    input.remove();
+    if (!file) return;
+    try {
+      const { added, missing } = mergeFavorites(JSON.parse(await file.text()));
+      toast(
+        `Imported ${added} favourite${added === 1 ? "" : "s"}${missing ? ` · ${missing} not found on this server` : ""}`,
+        4000,
+      );
+    } catch (err) {
+      toast(`Couldn't import: ${err.message}`, 4000);
+    }
+  });
+  document.body.append(input);
+  input.click();
 }
 
 function installRow(row) {

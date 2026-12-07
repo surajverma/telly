@@ -1,18 +1,55 @@
-name: Publish image
+name: Test and publish image
 
 on:
   push:
     branches: [main]
     tags: ["v*"]
+  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
-  image:
+  test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Check the release tag matches the app version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          app=$(sed -n 's/.*VERSION = "\(.*\)".*/\1/p' ui/app/js/version.js)
+          pkg=$(node -p 'require("./package.json").version')
+          echo "tag=$tag app=$app package=$pkg"
+          test "$tag" = "$app" && test "$tag" = "$pkg"
+
+      - name: Syntax check
+        run: for f in ui/sw.js ui/app/js/*.js ui/app/js/views/*.js dev/serve.mjs tests/*.cjs; do node --check "$f"; done
+
+      - name: Install test tools
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+
+      - name: Smoke test
+        run: npm test
+
+  image:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v4
 

@@ -2332,3 +2332,14 @@ body.watching .gl-player-slot {
     min-width: 3rem;
   }
 }
+
+.set-actions {
+  display: flex;
+  gap: 0.6rem;
+  flex: none;
+}
+
+.set-version {
+  color: var(--faint);
+  white-space: nowrap;
+}
