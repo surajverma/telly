@@ -119,7 +119,16 @@ export class Engine {
           return "dash";
         } catch (err) {
           if (stale()) return null;
+          // Shaka can reject load() over a non-critical problem and still
+          // play. If the picture is moving, keep it rather than fall back.
+          if (this.shaka && (await this.#pictureMoving())) {
+            console.warn("DRM player reported an error but is playing; keeping it", err);
+            return "dash";
+          }
+          if (stale()) return null;
           console.warn("DRM playback failed, trying HLS", err);
+          // Shut the DRM player down before anything else uses the <video>.
+          await this.#teardown();
         }
       } else {
         console.warn("Widevine unavailable (needs HTTPS or localhost); trying HLS");
@@ -367,8 +376,20 @@ export class Engine {
     this.#tracksChanged();
   }
 
+  /** True if the video is playing and advancing (checked over ~1.2 s). */
+  async #pictureMoving() {
+    const video = this.video;
+    const t1 = video.currentTime;
+    await new Promise((r) => setTimeout(r, 1200));
+    return !video.paused && video.readyState >= 2 && video.currentTime > t1;
+  }
+
   async stop() {
     this.token++;
+    await this.#teardown();
+  }
+
+  async #teardown() {
     const { hls, shaka } = this;
     this.hls = null;
     this.shaka = null;

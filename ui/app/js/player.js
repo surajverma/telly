@@ -223,6 +223,18 @@ export function createPlayer(root, { onExit, onRequestFull, onStop }) {
     return [
       h("button", { class: "btn focusable", type: "button", onclick: () => start({ fresh: true }) }, "Retry"),
       h(
+        "button",
+        {
+          class: "btn btn-ghost focusable",
+          type: "button",
+          onclick: () => {
+            setMessage("");
+            if (mode === "full") el.focus({ preventScroll: true });
+          },
+        },
+        "Dismiss",
+      ),
+      h(
         "a",
         { class: "btn btn-ghost focusable", href: classicPlayerURL(c), target: "_blank", rel: "noopener" },
         "Open classic player",
@@ -281,8 +293,19 @@ export function createPlayer(root, { onExit, onRequestFull, onStop }) {
   }
 
   function checkProgress() {
-    if (mode === "closed" || !msg.hidden) return;
+    if (mode === "closed") return;
     const now = Date.now();
+    if (!msg.hidden) {
+      // A warning is showing but the picture is moving again: clear it.
+      if (!video.paused && lastPos >= 0 && video.currentTime > lastPos) {
+        setMessage("");
+        spinner.hidden = true;
+        everPlayed = true;
+        lastProgressAt = now;
+      }
+      lastPos = video.currentTime;
+      return;
+    }
     if (video.paused && (everPlayed || video.readyState >= 2)) {
       lastProgressAt = startedAt = now; // paused (by the user or autoplay rules), not stuck
       return;
