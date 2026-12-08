@@ -184,6 +184,18 @@ async function phone(browser) {
   await p.goto(`${BASE}/#/browse/all`);
   await p.waitForSelector(".card");
   check((await p.isVisible("#tabbar")) && !(await p.isVisible("#sidebar")), "tab bar instead of sidebar");
+  await p.waitForTimeout(3000);
+  check(
+    await p.evaluate(() => {
+      const v = document.querySelector(".player.inline video");
+      return Boolean(v && v.currentTime > 0.5);
+    }),
+    "home opens with a channel playing at the top",
+  );
+  check(
+    await p.evaluate(() => getComputedStyle(document.querySelector(".card")).display === "grid"),
+    "channels shown as list rows",
+  );
   const id = await p.evaluate(
     () => [...document.querySelectorAll(".card")].map((c) => c.dataset.id).find((x) => Number(x) % 2 === 1),
   );

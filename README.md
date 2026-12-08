@@ -153,8 +153,9 @@ The UI and JioTV Go **must share an origin**. JioTV Go sends no CORS headers on 
   - Export and import favourites as a file, to move them between devices.
   - Reload channels, and a link to the classic UI.
 - **Phones and tablets.**
-  - Bottom tab bar (Home, Guide, Search, Favorites, Settings), category chips, and a player pinned at the top while you scroll.
-  - Tap a channel to play it; tap the player (or turn the phone sideways) for full screen; swipe up or down to change channel.
+  - Player-first home, like the JioTV app: the player sits at the top and starts your last channel when Telly opens (muted until you tap; Settings → "Play on open" turns this off). Below it, the channel list shows each channel's current show, progress and what's next.
+  - Bottom tab bar (Home, Guide, Search, Favorites, Settings) and category/language chips.
+  - Tap a channel to switch the player; tap the player (or turn the phone sideways) for full screen; swipe up or down to change channel.
   - A "What's on now" guide; tap a channel for its schedule, with catch-up.
 - **Installable app (PWA).**
   - "Install" in Settings (Chrome, Edge, Android), or Share → Add to Home Screen on iPhone. It opens in its own window with its own icon.

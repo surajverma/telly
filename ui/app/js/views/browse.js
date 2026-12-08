@@ -7,7 +7,7 @@ import { isCompact, isTouch } from "../layout.js";
 import { focusEl, focusFirst, rememberIn } from "../nav.js";
 import { store } from "../store.js";
 import { categoryKeys, filterCounts, filterLabel, focusSearch, searchBox } from "../sidebar.js";
-import { $, $$, debounce, fill, fmtDuration, fmtTime, h, initials, tileColors } from "../util.js";
+import { $, $$, debounce, fill, fmtDuration, fmtTime, h, initials, tileColors, toast } from "../util.js";
 
 /** Channels for a sidebar filter, before the language filter. */
 function baseList(filter, query) {
@@ -57,12 +57,43 @@ export function createBrowse(container, { filter = "all", onPlay, initialFocusId
       h("div", { class: "hero-time" }),
       h("div", { class: "hero-next" }),
       h("p", { class: "hero-desc" }),
+      // Phones: quick actions for the channel in the player.
+      h(
+        "div",
+        { class: "hero-actions" },
+        h(
+          "button",
+          { class: "hero-action hero-fav", type: "button", "aria-label": "Favourite", onclick: () => toggleHeroFav() },
+          "☆",
+        ),
+        h(
+          "button",
+          {
+            class: "hero-action",
+            type: "button",
+            "aria-label": "Full screen",
+            onclick: () => heroChannel && onPlay(heroChannel, list.map((x) => x.id), { full: true }),
+          },
+          "⛶",
+        ),
+      ),
     ),
     h(
       "div",
       { class: "hero-preview" },
       h("img", { class: "preview-logo", alt: "" }),
       h("video", { class: "preview-video", muted: true, playsinline: true }),
+      // Phones, when nothing plays: the poster starts the channel shown.
+      h(
+        "button",
+        {
+          class: "hero-play",
+          type: "button",
+          "aria-label": "Play",
+          onclick: () => heroChannel && onPlay(heroChannel, list.map((x) => x.id)),
+        },
+        "▶",
+      ),
     ),
     h("div", { class: "clock" }),
   );
@@ -101,6 +132,7 @@ export function createBrowse(container, { filter = "all", onPlay, initialFocusId
   );
   fill(container, hero, rail);
   container.className = "view view-browse";
+  container.dataset.filter = filter;
 
   // ------------------------------------------------------------ clock
   const clock = $(".clock", hero);
@@ -122,9 +154,19 @@ export function createBrowse(container, { filter = "all", onPlay, initialFocusId
   );
 
   function updateCardNow(card) {
-    const { now } = nowNext(peekEPG(card.dataset.id));
+    const { now, next } = nowNext(peekEPG(card.dataset.id));
     const el = $(".card-now", card);
     if (el) el.textContent = now ? now.title : "";
+    const bar = $(".card-progress", card);
+    if (bar) {
+      bar.hidden = !now;
+      if (now) {
+        const pct = ((Date.now() - now.start) / (now.end - now.start)) * 100;
+        $(".progress-fill", bar).style.width = `${Math.min(100, pct)}%`;
+      }
+    }
+    const nx = $(".card-next", card);
+    if (nx) nx.textContent = next ? `Next ${fmtTime(next.start)} · ${next.title}` : "";
   }
 
   // Programmes end; refresh what the visible cards say once a minute.
@@ -170,6 +212,9 @@ export function createBrowse(container, { filter = "all", onPlay, initialFocusId
       ),
       h("div", { class: "card-name" }, c.name),
       h("div", { class: "card-now" }),
+      // Shown in the phone list layout only.
+      h("div", { class: "progress card-progress", hidden: true }, h("div", { class: "progress-fill" })),
+      h("div", { class: "card-next" }),
     );
     el._scrollIntoView = () => el.scrollIntoView({ block: "nearest", inline: "nearest" });
     return el;
@@ -273,7 +318,10 @@ export function createBrowse(container, { filter = "all", onPlay, initialFocusId
 
     empty.hidden = list.length > 0;
     empty.textContent = list.length ? "" : EMPTY[filter] || "No channels match these filters.";
-    if (isCompact() && store.byId.get(store.playingId)) renderHero(store.byId.get(store.playingId), false);
+    const playing = store.byId.get(store.playingId);
+    const lastWatched = store.byId.get(store.recent[0]);
+    if (isCompact() && playing) renderHero(playing, false);
+    else if (isCompact() && !heroChannel && lastWatched) renderHero(lastWatched, false);
     else if (!heroChannel && list.length) renderHero(list[0], false);
     if (!list.length && !heroChannel) renderHeroEmpty();
   }
@@ -289,8 +337,17 @@ export function createBrowse(container, { filter = "all", onPlay, initialFocusId
     $(".progress", hero).hidden = true;
   }
 
+  function toggleHeroFav() {
+    if (!heroChannel) return;
+    const added = store.toggleFavorite(heroChannel.id);
+    toast(added ? `Added ${heroChannel.name} to Favorites` : `Removed ${heroChannel.name} from Favorites`);
+  }
+
   function renderHero(c, schedulePreview = true) {
     heroChannel = c;
+    const fav = $(".hero-fav", hero);
+    fav.textContent = store.isFavorite(c.id) ? "★" : "☆";
+    fav.classList.toggle("on", store.isFavorite(c.id));
     const cat = CATEGORIES[c.category] || "";
     $(".eyebrow", hero).textContent = `Channel ${c.number}${cat ? ` · ${cat}` : ""}${c.hd ? " · HD" : ""}`;
     $(".hero-title", hero).textContent = c.name;
@@ -396,6 +453,7 @@ export function createBrowse(container, { filter = "all", onPlay, initialFocusId
     ) {
       const focusedId = document.activeElement && document.activeElement.closest?.(".card")?.dataset.id;
       render();
+      if (what === "favorites" && heroChannel) renderHero(heroChannel, false);
       if (focusedId) {
         const again = $(`.card[data-id="${CSS.escape(focusedId)}"]`, grid);
         if (again) focusEl(again, { scroll: false });

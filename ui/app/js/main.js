@@ -142,15 +142,15 @@ function showView(r, { focus, focusId } = {}) {
   if (r.name === "guide") {
     view = (isCompact() ? createGuideList : createGuide)(viewEl, {
       state: guideState,
-      onPlay: (c) =>
-        play(
-          c,
-          store.available().map((x) => x.id),
-        ),
+      onPlay: (c) => play(c, store.available().map((x) => x.id)),
       onCatchup: (c, p) => play(c, [], p),
     });
   } else {
-    view = createBrowse(viewEl, { filter: r.filter, onPlay: play, initialFocusId: focusId });
+    view = createBrowse(viewEl, {
+      filter: r.filter,
+      onPlay: (c, ids, opts) => play(c, ids, null, opts),
+      initialFocusId: focusId,
+    });
   }
   if (focus) view.focusDefault();
 }
@@ -161,14 +161,26 @@ function restoreFocusAfterPlayer(channel) {
   else view?.focusDefault();
 }
 
-function play(channel, ids = [], programme = null) {
+/**
+ * Play a channel: inline in the view's slot when there is one, else full
+ * screen. `full` goes straight to full screen; `quiet` skips the first-play hint
+ * (used when Telly starts a channel by itself).
+ */
+function play(channel, ids = [], programme = null, { full = false, quiet = false } = {}) {
+  if (full && !programme) {
+    if (player.isOpen && player.channel?.id === channel.id) return goFull(channel);
+    pendingPlay = { ids, programme: null };
+    pushedPlay = true;
+    location.hash = `#/play/${encodeURIComponent(channel.id)}`;
+    return;
+  }
   const slot = programme ? null : inlineSlot();
   if (slot) {
     // Second Enter on the channel already playing inline: go full screen.
     if (player.isOpen && !player.isFull && player.channel?.id === channel.id) return goFull(channel);
     view.pause();
     player.open(channel, { ids, slot });
-    if (!sessionStorage.getItem("telly.inlineHint")) {
+    if (!quiet && !sessionStorage.getItem("telly.inlineHint")) {
       sessionStorage.setItem("telly.inlineHint", "1");
       toast(
         isTouch()
@@ -455,9 +467,13 @@ async function boot() {
   }
   route();
 
-  // Optionally pick up where the user left off, like a TV.
-  const last = store.byId.get(store.recent[0]);
-  if (store.settings.resumeLast && last && r.name === "browse" && r.filter === "all") play(last);
+  // Pick up where the user left off, like a TV. Phones (player-first home)
+  // do this by default, starting with the first channel if nothing was
+  // watched yet; desktop/TV only when the setting is on. Browsers start it
+  // muted, with a tap-to-unmute button.
+  const resume = isCompact() ? store.settings.resumePhone : store.settings.resumeLast;
+  const startWith = store.byId.get(store.recent[0]) || (isCompact() ? store.visible()[0] : null);
+  if (resume && startWith && r.name === "browse" && r.filter !== "search") play(startWith, [], null, { quiet: true });
 
   store.loggedIn = await fetchLoginStatus();
   if (store.loggedIn === false && !sessionStorage.getItem("telly.loginPrompted")) {

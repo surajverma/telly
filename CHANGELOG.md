@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Phones: player-first home.** The player is always at the top and starts the last channel (muted) when Telly opens; channels are a list with current show, progress and what's next; a poster with ▶ when stopped. "Play on open" in Settings turns autoplay off.
 - **Container:** nginx instead of Caddy. The image drops from about 50 MB to about 9 MB and uses a few MB of memory; it now runs as a non-root user. Same settings (`JIOTV_UPSTREAM`, `TELLY_PORT`, `TRUSTED_PROXIES`) and behaviour.
 - **Channel switching** no longer waits for a DRM player that's slow to shut down.
 - **Playback warnings** clear themselves once the picture moves, and can be dismissed.

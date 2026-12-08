@@ -9,6 +9,7 @@ const DEFAULT_SETTINGS = {
   preview: true, // live preview of the focused channel in the hero
   playMode: "inline", // inline: play in the hero first | full: straight to full screen
   resumeLast: false, // play the last-watched channel when Telly opens
+  resumePhone: true, // same on phones, where the player-first home makes it the default
   languages: [], // language ids to show; empty = all
 };
 

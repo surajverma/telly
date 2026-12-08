@@ -1,7 +1,7 @@
 // Settings and sign-in dialogs.
 
 import { fetchLoginStatus, logout, rememberLoginStatus, sendOTP, verifyOTP } from "./api.js";
-import { isTouch } from "./layout.js";
+import { isCompact, isTouch } from "./layout.js";
 import { focusEl, focusFirst, popScope, pushScope } from "./nav.js";
 import { install, installMode } from "./pwa.js";
 import { store } from "./store.js";
@@ -165,7 +165,13 @@ export function openSettings({ onReload }) {
       ? null
       : row("Live preview", "Play the focused channel, muted, in the top panel.", toggle("preview")),
     row("Play channels", "Inline plays in the top panel first; select it again for full screen.", playMode),
-    row("Resume last channel", "Start playing the channel you watched last when Telly opens.", toggle("resumeLast")),
+    isCompact()
+      ? row(
+          "Play on open",
+          "Start the last channel you watched (muted) at the top when Telly opens.",
+          toggle("resumePhone"),
+        )
+      : row("Resume last channel", "Start playing the channel you watched last when Telly opens.", toggle("resumeLast")),
     row(
       "Reload channel list",
       "Fetch channels again from JioTV Go.",
