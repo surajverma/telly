@@ -22,7 +22,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-docker build -q -t "$IMAGE" "$ROOT" >/dev/null
+docker build -q --build-arg TELLY_BUILD="test-build" -t "$IMAGE" "$ROOT" >/dev/null
 echo "Image size: $(docker image inspect "$IMAGE" --format '{{.Size}}' | awk '{ printf "%.1f MB", $1 / 1e6 }')"
 
 MOCK_ONLY=1 PORT=$MOCK_PORT node "$ROOT/dev/serve.mjs" >/dev/null 2>&1 &
@@ -42,6 +42,7 @@ echo "Container"
 check "serves the UI" sh -c "curl -fs '$B/' | grep -q '<title>Telly</title>'"
 check "serves app files" curl -fs -o /dev/null "$B/app/js/main.js"
 check "serves the service worker" sh -c "curl -fsI '$B/sw.js' | grep -qi 'content-type: application/javascript'"
+check "build stamp is applied" sh -c "curl -fs '$B/app/js/version.js' | grep -q 'BUILD = \"test-build\"'"
 check "manifest has the right type" sh -c "curl -fsI '$B/app/manifest.webmanifest' | grep -qi 'content-type: application/manifest+json'"
 check "passes /channels to JioTV Go" sh -c "curl -fs '$B/channels' | grep -q '\"code\":200'"
 check "passes /classic to JioTV Go's index" sh -c "curl -fs '$B/classic' | grep -q 'already logged in'"

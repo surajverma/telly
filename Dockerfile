@@ -9,6 +9,10 @@ COPY docker/telly-proxy.conf /etc/nginx/telly-proxy.conf
 COPY docker-entrypoint.sh /usr/local/bin/telly-entrypoint
 COPY ui /srv/telly
 
+# Stamp the build (commit and date) into the app, shown in Settings.
+ARG TELLY_BUILD=dev
+RUN sed -i "s/BUILD = \"dev\"/BUILD = \"${TELLY_BUILD}\"/" /srv/telly/app/js/version.js
+
 ENV PORT=8080 \
     TELLY_NGINX_CONF=/tmp/nginx.conf
 EXPOSE 8080

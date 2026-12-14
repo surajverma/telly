@@ -4,18 +4,20 @@
 // EPG, sign-in and every other JioTV Go request are never touched, so it
 // adds no load to the server and can't serve stale video or data.
 //
-//   "/"         network first (fresh page), cached copy if the server is slow
-//   /app/*      cached, refreshed in the background; a changed file shows the
-//               "new version" prompt
+//   "/", /app/js, /app/css, manifest
+//               network first: always the code the server has now (an
+//               updated image takes effect on the next load); the cached
+//               copy only when the server is slow or offline. These come from
+//               the Telly container, never from JioTV Go.
+//   /app/vendor, /app/img
+//               cached, refreshed in the background (large, rarely change)
 //   /jtvimage/* channel logos: cached for a week, at most LOGO_MAX entries
 
-const SHELL = "telly-shell-v1";
+const SHELL = "telly-shell-v2";
 const LOGOS = "telly-logos-v1";
 const LOGO_MAX = 1500;
 const LOGO_TTL = 7 * 24 * 3600 * 1000;
-const NAV_TIMEOUT = 4000;
-// Files whose change means a new Telly version.
-const VERSIONED = ["/", "/app/js/main.js", "/app/css/app.css"];
+const NAV_TIMEOUT = 3000;
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -44,7 +46,9 @@ self.addEventListener("fetch", (event) => {
   const path = url.pathname;
 
   if (req.mode === "navigate" && (path === "/" || path === "/index.html")) {
-    event.respondWith(networkFirst(req));
+    event.respondWith(networkFirst(req, "/"));
+  } else if (path.startsWith("/app/js/") || path.startsWith("/app/css/") || path === "/app/manifest.webmanifest") {
+    event.respondWith(networkFirst(req, path));
   } else if (path.startsWith("/app/")) {
     event.respondWith(staleWhileRevalidate(req));
   } else if (path.startsWith("/jtvimage/")) {
@@ -55,34 +59,15 @@ self.addEventListener("fetch", (event) => {
 
 // ------------------------------------------------------------------ strategies
 
-function versionOf(res) {
-  return res && (res.headers.get("etag") || res.headers.get("last-modified") || "");
-}
-
-let notified = false;
-async function noteChange(key, cached, fresh) {
-  if (notified || !cached || !VERSIONED.includes(key)) return;
-  const a = versionOf(cached);
-  const b = versionOf(fresh);
-  if (!a || !b || a === b) return;
-  notified = true;
-  for (const client of await self.clients.matchAll({ type: "window" })) {
-    client.postMessage({ type: "update-available" });
-  }
-}
-
-async function networkFirst(req) {
+async function networkFirst(req, key) {
   const cache = await caches.open(SHELL);
-  const cached = await cache.match("/");
+  const cached = await cache.match(key);
   const network = fetch(req).then(async (res) => {
-    if (res.ok) {
-      await noteChange("/", cached, res);
-      await cache.put("/", res.clone());
-    }
+    if (res.ok && res.status === 200) await cache.put(key, res.clone());
     return res;
   });
   if (!cached) return network;
-  // Use the network when it answers in time, otherwise the cached page.
+  // Use the network when it answers in time, otherwise the cached copy.
   const timeout = new Promise((resolve) => setTimeout(() => resolve(cached), NAV_TIMEOUT));
   return Promise.race([network.catch(() => cached), timeout]);
 }
@@ -93,10 +78,7 @@ async function staleWhileRevalidate(req) {
   const cached = await cache.match(key);
   const refresh = fetch(req)
     .then(async (res) => {
-      if (res.ok && res.status === 200) {
-        await noteChange(key, cached, res);
-        await cache.put(key, res.clone());
-      }
+      if (res.ok && res.status === 200) await cache.put(key, res.clone());
       return res;
     })
     .catch(() => cached);

@@ -6,7 +6,7 @@ import { focusEl, focusFirst, popScope, pushScope } from "./nav.js";
 import { install, installMode } from "./pwa.js";
 import { store } from "./store.js";
 import { $, fill, h, toast } from "./util.js";
-import { VERSION } from "./version.js";
+import { BUILD, VERSION } from "./version.js";
 
 const root = () => document.getElementById("modal-root");
 let current = null;
@@ -205,7 +205,7 @@ export function openSettings({ onReload }) {
       "Streams, EPG and sign-in come from ",
       h("a", { href: "https://github.com/jiotv-go/jiotv_go", target: "_blank", rel: "noopener" }, "JioTV Go"),
       " (CC BY 4.0). This is an alternative interface on top of it. ",
-      h("span", { class: "set-version" }, `Telly ${VERSION}`),
+      h("span", { class: "set-version" }, `Telly ${VERSION} · build ${BUILD}`),
     ),
   );
   openModal("Settings", body, { wide: true, initialFocus: quality });

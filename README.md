@@ -160,7 +160,7 @@ The UI and JioTV Go **must share an origin**. JioTV Go sends no CORS headers on 
 - **Installable app (PWA).**
   - "Install" in Settings (Chrome, Edge, Android), or Share → Add to Home Screen on iPhone. It opens in its own window with its own icon.
   - Lock-screen and media-key controls, picture-in-picture.
-  - The service worker caches only Telly's own files and channel logos (capped), never streams, EPG or API calls, so it adds no load to JioTV Go. After an update you get a "new version — Reload" prompt.
+  - The service worker caches only Telly's own files and channel logos (capped), never streams, EPG or API calls, so it adds no load to JioTV Go. Telly's code is always fetched fresh from the container (the cached copy is only used if it's slow or offline), so an updated image takes effect on the next load. Settings shows the exact build.
   - iPhone/iPad can't play DRM channels (iOS has no Widevine); other channels work.
 - **Input.**
   - Spatial navigation for TV remotes and arrow keys.

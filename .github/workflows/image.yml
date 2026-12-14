@@ -33,7 +33,7 @@ jobs:
 
       - name: Syntax check
         run: |
-          for f in ui/sw.js ui/app/js/*.js ui/app/js/views/*.js dev/serve.mjs tests/*.cjs; do node --check "$f"; done
+          for f in ui/sw.js ui/app/js/*.js ui/app/js/views/*.js dev/serve.mjs tests/*.cjs tests/*.mjs; do node --check "$f"; done
           sh -n docker-entrypoint.sh
 
       - name: Install test tools
@@ -67,6 +67,9 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - id: build
+        run: echo "id=$(git rev-parse --short HEAD) $(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
       - id: meta
         uses: docker/metadata-action@v5
         with:
@@ -87,5 +90,7 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            TELLY_BUILD=${{ steps.build.outputs.id }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
