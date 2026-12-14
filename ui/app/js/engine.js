@@ -117,19 +117,26 @@ export class Engine {
     this.video.muted = muted;
 
     if (source.type === "dash") {
+      let drmError = null;
       if (await widevineAvailable()) {
         try {
           await this.#playDash(source, stale, onError);
           return "dash";
         } catch (err) {
           if (stale()) return null;
-          // Shaka can reject load() over a non-critical problem and still
-          // play. If the picture is moving, keep it rather than fall back.
-          if (this.shaka && (await this.#pictureMoving())) {
-            console.warn("DRM player reported an error but is playing; keeping it", err);
-            return "dash";
+          // Shaka can reject load() over a non-critical problem while the
+          // stream is loaded and playable. Start it ourselves and keep it if
+          // the picture moves; only fall back if it really doesn't play.
+          if (this.shaka) {
+            if (this.video.readyState >= 1) await this.#start(stale);
+            if (stale()) return null;
+            if (await this.#pictureMoving()) {
+              console.warn("DRM player reported an error but is playing; keeping it", err);
+              return "dash";
+            }
           }
           if (stale()) return null;
+          drmError = err;
           console.warn("DRM playback failed, trying HLS", err);
           // Shut the DRM player down before anything else uses the <video>.
           await this.#teardown();
@@ -138,10 +145,17 @@ export class Engine {
         console.warn("Widevine unavailable (needs HTTPS or localhost); trying HLS");
       }
       if (stale()) return null;
+      const drmReason = drmError
+        ? `This channel's protected (DRM) stream didn't start${drmError.code ? ` (player error ${drmError.code})` : ""}.`
+        : "This channel needs DRM (Widevine), which this browser could not use.";
       if (!source.fallback) {
-        onError("This channel needs DRM, which this browser could not use.", {});
+        onError(drmReason, {});
         return null;
       }
+      // DRM channels usually have no plain stream, so if the fallback fails
+      // too, report the DRM problem rather than "no stream".
+      const reportDrm = onError;
+      onError = (text, info) => reportDrm(info && info.status === 404 ? drmReason : text, info);
       source = source.fallback;
     }
     await this.#playHls(source, stale, onError);

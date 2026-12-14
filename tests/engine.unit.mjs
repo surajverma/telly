@@ -3,11 +3,12 @@
 // the old channel playing. Run with: node tests/engine.unit.mjs
 const log = [];
 class FakeVideo {
-  constructor(name) { this.name = name; this.paused = true; this.muted = false; this.volume = 1; this.attrs = { autoplay: "" }; this.listeners = {}; this.parentNode = {}; this.src = null; }
+  constructor(name) { this.name = name; this.paused = true; this.muted = false; this.volume = 1; this.attrs = {}; this.listeners = {}; this.parentNode = {}; this.src = null; this.readyState = 0; this.startedAt = 0; }
+  get currentTime() { return this.paused ? 0 : (Date.now() - this.startedAt) / 1000; }
   addEventListener(t, f) { (this.listeners[t] ||= []).push(f); }
   removeEventListener(t, f) { this.listeners[t] = (this.listeners[t] || []).filter((x) => x !== f); }
   emit(t) { for (const f of this.listeners[t] || []) f(); }
-  play() { this.paused = false; log.push(`${this.name}: play (${this.src})`); this.emit("play"); return Promise.resolve(); }
+  play() { if (this.paused) this.startedAt = Date.now() - 1; this.paused = false; log.push(`${this.name}: play (${this.src})`); this.emit("play"); return Promise.resolve(); }
   pause() { if (!this.paused) log.push(`${this.name}: pause`); this.paused = true; }
   removeAttribute(a) { delete this.attrs[a]; if (a === "src") this.src = null; }
   load() {}
@@ -28,7 +29,21 @@ class FakeShaka {
   getVariantTracks() { return []; }
   getAudioLanguagesAndRoles() { return []; }
   addEventListener() {}
-  load(url) { this.loading = new Promise((r) => setTimeout(() => { this.video.src = url; if ("autoplay" in this.video.attrs) this.video.play(); r(); }, LOAD_MS)); return this.loading; }
+  load(url) {
+    const ms = FakeShaka.loadMs ?? LOAD_MS;
+    this.loading = new Promise((resolve, reject) =>
+      setTimeout(() => {
+        if (FakeShaka.mode !== "broken") {
+          this.video.src = url;
+          this.video.readyState = 4;
+        }
+        if ("autoplay" in this.video.attrs) this.video.play();
+        if (FakeShaka.mode) reject(Object.assign(new Error("shaka"), { code: 4012 }));
+        else resolve();
+      }, ms),
+    );
+    return this.loading;
+  }
   async destroy() { if (this.loading) await this.loading; log.push("shaka destroyed"); }
 }
 window.shaka = { polyfill: { installAll() {} }, Player: FakeShaka };
@@ -36,7 +51,10 @@ class FakeHls {
   static isSupported() { return true; }
   static Events = { ERROR: "e", FRAG_LOADED: "f", MANIFEST_PARSED: "m", LEVEL_SWITCHED: "l", AUDIO_TRACKS_UPDATED: "a", AUDIO_TRACK_SWITCHED: "s" };
   static ErrorTypes = {};
-  on() {} loadSource(u) { this.url = u; } attachMedia(v) { v.src = this.url; } destroy() {}
+  on(evt, fn) { (this.handlers ||= {})[evt] = fn; }
+  loadSource(u) { this.url = u; }
+  attachMedia(v) { v.src = this.url; if (FakeHls.fail404) setTimeout(() => this.handlers?.e?.("e", { fatal: true, type: "net", details: "manifestLoadError", response: { code: 404 } }), 10); }
+  destroy() {}
 }
 window.Hls = FakeHls;
 
@@ -74,6 +92,33 @@ await e2.stop();
 const took = Date.now() - t1;
 ok(took >= 2900 && took < 4000, `hung shutdown: switch continued after ${took} ms`);
 ok(v2.paused && v2.muted, "hung shutdown: old element silenced");
+
+// Shaka rejects load() over a non-critical problem but the stream is loaded:
+// it must be started and kept, not dropped for the (missing) plain stream.
+FakeShaka.mode = "soft-error";
+FakeShaka.loadMs = 50;
+const v3 = new FakeVideo("v3");
+const e3 = new Engine(v3);
+let err3 = null;
+const used = await e3.play(
+  { type: "dash", url: "movies.mpd", licenseUrl: "/k", fallback: { type: "hls", url: "movies-hls" } },
+  { onError: (m) => (err3 = m) },
+);
+ok(used === "dash" && !v3.paused && v3.src === "movies.mpd" && !err3, `soft DRM error: stream kept and playing (${used})`);
+
+// A real DRM failure where the plain fallback doesn't exist either: the
+// message names the DRM problem, not "no stream".
+FakeShaka.mode = "broken";
+FakeHls.fail404 = true;
+const v4 = new FakeVideo("v4");
+const e4 = new Engine(v4);
+let err4 = "";
+await e4.play(
+  { type: "dash", url: "x.mpd", licenseUrl: "/k", fallback: { type: "hls", url: "x-hls" } },
+  { onError: (m) => (err4 = m) },
+);
+await new Promise((r) => setTimeout(r, 100));
+ok(/protected \(DRM\) stream didn't start \(player error 4012\)/.test(err4), `real DRM failure is reported as such: "${err4}"`);
 
 console.log(failures ? `${failures} engine check(s) failed` : "All engine checks passed");
 process.exit(failures ? 1 : 0);
