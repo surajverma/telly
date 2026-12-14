@@ -27,7 +27,10 @@ class FakeShaka {
   configure() {}
   getConfiguration() { return { abr: { enabled: true } }; }
   getVariantTracks() { return []; }
-  getAudioLanguagesAndRoles() { return []; }
+  // Only methods that exist in Shaka 5 (the bundled version): calling a
+  // removed one, like getAudioLanguagesAndRoles, fails here as it does there.
+  getAudioTracks() { return [{ language: "hi", label: "", active: true }, { language: "en", label: "", active: false }]; }
+  selectAudioTrack(t) { this.selectedAudio = t; }
   addEventListener() {}
   load(url) {
     const ms = FakeShaka.loadMs ?? LOAD_MS;
@@ -119,6 +122,31 @@ await e4.play(
 );
 await new Promise((r) => setTimeout(r, 100));
 ok(/protected \(DRM\) stream didn't start \(player error 4012\)/.test(err4), `real DRM failure is reported as such: "${err4}"`);
+
+// The track menus read Shaka's audio tracks through its current API.
+FakeShaka.mode = null;
+FakeHls.fail404 = false;
+const v5 = new FakeVideo("v5");
+const e5 = new Engine(v5);
+let menuRefreshes = 0;
+e5.onTracks = () => {
+  menuRefreshes++;
+  e5.audioTracks();
+  e5.levels();
+};
+const used5 = await e5.play({ type: "dash", url: "d.mpd", licenseUrl: "/k", fallback: { type: "hls", url: "d-hls" } });
+const tracks = e5.audioTracks().map((t) => t.label).join(", ");
+ok(used5 === "dash" && !v5.paused && menuRefreshes > 0, `DRM stream plays with the track menus active (${menuRefreshes} refresh(es))`);
+ok(tracks === "Hindi, English", `audio tracks read from Shaka 5: ${tracks}`);
+
+// Even a broken menu refresh must not stop playback.
+const v6 = new FakeVideo("v6");
+const e6 = new Engine(v6);
+e6.onTracks = () => {
+  throw new TypeError("menu bug");
+};
+const used6 = await e6.play({ type: "dash", url: "e.mpd", licenseUrl: "/k", fallback: { type: "hls", url: "e-hls" } });
+ok(used6 === "dash" && !v6.paused, "a failing menu refresh doesn't stop the stream");
 
 console.log(failures ? `${failures} engine check(s) failed` : "All engine checks passed");
 process.exit(failures ? 1 : 0);

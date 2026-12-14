@@ -163,7 +163,12 @@ export class Engine {
   }
 
   #tracksChanged() {
-    if (this.onTracks) this.onTracks();
+    // Refreshing the quality/audio buttons must never break playback.
+    try {
+      if (this.onTracks) this.onTracks();
+    } catch (err) {
+      console.warn("Couldn't refresh the track menus", err);
+    }
   }
 
   async #playHls(source, stale, onError) {
@@ -392,32 +397,42 @@ export class Engine {
       }));
     }
     if (this.shaka) {
-      const active = this.shaka.getVariantTracks().find((t) => t.active)?.language;
-      const seen = new Set();
-      return this.shaka
-        .getAudioLanguagesAndRoles()
-        .filter((x) => !seen.has(x.language) && seen.add(x.language))
-        .map((x, i) => ({
-          id: x.language,
-          label: languageLabel(x.language, `Track ${i + 1}`),
-          active: x.language === active,
-        }));
+      // Shaka 5: getAudioTracks() / selectAudioTrack(track).
+      if (typeof this.shaka.getAudioTracks !== "function") return [];
+      return this.shaka.getAudioTracks().map((t, id) => ({
+        id,
+        label:
+          t.label && !/^(audio|track|stereo|und)?[\s_-]*\d*$/i.test(t.label)
+            ? t.label
+            : languageLabel(t.language, `Track ${id + 1}`),
+        active: Boolean(t.active),
+      }));
     }
     return [];
   }
 
   setAudio(id) {
     if (this.hls) this.hls.audioTrack = id;
-    else if (this.shaka) this.shaka.selectAudioLanguage(id);
+    else if (this.shaka && typeof this.shaka.getAudioTracks === "function") {
+      const track = this.shaka.getAudioTracks()[id];
+      if (track) this.shaka.selectAudioTrack(track);
+    }
     this.#tracksChanged();
   }
 
-  /** True if the video is playing and advancing (checked over ~1.2 s). */
-  async #pictureMoving() {
+  /**
+   * True once the video is playing and advancing; gives up after `ms`. DRM
+   * channels can take a few seconds to show the first frames on a busy
+   * server, so this waits rather than sampling once.
+   */
+  async #pictureMoving(ms = 5000) {
     const video = this.video;
     const t1 = video.currentTime;
-    await new Promise((r) => setTimeout(r, 1200));
-    return !video.paused && video.readyState >= 2 && video.currentTime > t1;
+    for (let waited = 0; waited < ms; waited += 250) {
+      await new Promise((r) => setTimeout(r, 250));
+      if (!video.paused && video.readyState >= 2 && video.currentTime > t1) return true;
+    }
+    return false;
   }
 
   async stop() {
