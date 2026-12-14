@@ -226,13 +226,24 @@ export class Engine {
   }
 
   async #playDash(source, stale, onError) {
+    const video = this.video;
+    // The user may switch channels while this player is still starting (a
+    // slow manifest or licence request). Each await below can return after
+    // that: a stale player must never start playing, or the old channel keeps
+    // going off screen while the new one loads.
+    const abandon = (player) => {
+      if (this.shaka === player) this.shaka = null;
+      if (video !== this.video) this.#silence(video);
+      player.destroy().catch(() => {});
+    };
     await loadScript(SHAKA_SRC);
     if (stale()) return;
     const shaka = window.shaka;
     shaka.polyfill.installAll();
     const player = new shaka.Player();
     this.shaka = player;
-    await player.attach(this.video);
+    await player.attach(video);
+    if (stale()) return abandon(player);
     player.configure({
       drm: {
         servers: { "com.widevine.alpha": source.licenseUrl },
@@ -259,7 +270,13 @@ export class Engine {
     for (const evt of ["trackschanged", "variantchanged", "adaptation", "abrstatuschanged"]) {
       player.addEventListener(evt, () => !stale() && this.#tracksChanged());
     }
-    await player.load(source.url);
+    try {
+      await player.load(source.url);
+    } catch (err) {
+      if (stale()) return abandon(player);
+      throw err;
+    }
+    if (stale()) return abandon(player);
     started = true;
     this.#tracksChanged();
     await this.#start(stale);
@@ -267,6 +284,7 @@ export class Engine {
 
   async #start(stale) {
     const video = this.video;
+    if (stale()) return; // switched away while this stream was loading
     try {
       await video.play();
     } catch {
@@ -428,18 +446,33 @@ export class Engine {
     }
   }
 
-  #replaceVideo() {
-    const old = this.video;
-    const fresh = old.cloneNode(false);
-    fresh.muted = old.muted;
-    fresh.volume = old.volume;
-    if (old.parentNode) old.replaceWith(fresh);
+  /**
+   * Make sure an abandoned <video> stays quiet: a DRM player that is still
+   * shutting down may attach a stream to it later.
+   */
+  #silence(video) {
+    if (video._tellySilenced) return;
+    video._tellySilenced = true;
+    video.muted = true;
+    video.removeAttribute("autoplay");
+    video.addEventListener("play", () => video.pause());
     try {
-      old.removeAttribute("src");
-      old.load();
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
     } catch {
       /* ignore */
     }
+  }
+
+  #replaceVideo() {
+    const old = this.video;
+    const fresh = old.cloneNode(false);
+    fresh.removeAttribute("autoplay");
+    fresh.muted = old.muted;
+    fresh.volume = old.volume;
+    if (old.parentNode) old.replaceWith(fresh);
+    this.#silence(old);
     this.video = fresh;
     if (this.onVideoReplaced) this.onVideoReplaced(fresh, old);
   }

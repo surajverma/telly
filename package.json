@@ -6,7 +6,7 @@
   "license": "MIT",
   "scripts": {
     "dev": "node dev/serve.mjs",
-    "test": "node tests/smoke.cjs"
+    "test": "node tests/engine.unit.mjs && node tests/smoke.cjs"
   },
   "devDependencies": {
     "playwright": "1.63.0"

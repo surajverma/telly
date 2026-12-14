@@ -24,7 +24,9 @@ const MAX_RECOVERIES = 3;
 const RECOVERY_WINDOW = 2 * 60_000;
 
 export function createPlayer(root, { onExit, onRequestFull, onStop }) {
-  let video = h("video", { class: "player-video", playsinline: true, autoplay: true });
+  // No autoplay attribute: the engine starts playback itself, and only for
+  // the stream that is still wanted.
+  let video = h("video", { class: "player-video", playsinline: true });
   const engine = new Engine(video);
 
   // Listeners on the <video> are recorded so they can follow it if the engine
@@ -34,9 +36,13 @@ export function createPlayer(root, { onExit, onRequestFull, onStop }) {
     videoListeners.push([type, fn]);
     video.addEventListener(type, fn);
   }
-  engine.onVideoReplaced = (fresh) => {
+  engine.onVideoReplaced = (fresh, old) => {
     video = fresh;
-    for (const [type, fn] of videoListeners) fresh.addEventListener(type, fn);
+    for (const [type, fn] of videoListeners) {
+      // The abandoned element must not move the controls any more.
+      if (old) old.removeEventListener(type, fn);
+      fresh.addEventListener(type, fn);
+    }
   };
 
   const btn = (cls, label, icon, onClick) =>
